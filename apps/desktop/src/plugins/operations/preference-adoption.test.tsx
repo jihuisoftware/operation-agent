@@ -22,7 +22,7 @@ async function editor(hasEdits = true) {
     const body = opts?.body
 
     if (body?.mode === 'suggest') {
-      return { values: proposed, basis:{}, reason:'建议原因', recommendation_stamp:'scene-review' }
+      return { values: proposed, basis:{ 已采用经验:1, 平台研究:2, 已验证试验:0 }, reason:'建议原因', recommendation_stamp:'scene-review' }
     }
 
     if (body?.mode === 'preview') { return { title:'试写', body:'样例' } }
@@ -98,6 +98,38 @@ it('drops recommendation state when all changes are reverted', async () => {
   expect(result.current.adoption).toBeUndefined()
   edit({ notes:'只保留这句' })
   expect(await run('save')).toMatchObject({ recommended:false, values:{ notes:'只保留这句', length:'灵活' } })
+})
+
+it('keeps only the prior basis and manual draft when the reviewed evidence has changed', async () => {
+  const { result, run, edit, rest } = await editor()
+  edit({ notes:'原先手写的要求' })
+  await run('suggest')
+  edit({ length:proposed.length }, true)
+  edit({ notes:proposed.notes }, true)
+  edit({ voice:'专业务实' })
+  await run('suggest')
+  await run('preview')
+  expect(result.current.sample).toBeTruthy()
+  rest.mockRejectedValueOnce(new Error('409 {"detail":"创作依据已变化"}'))
+  const body = await run('save')
+
+  expect(body).not.toHaveProperty('basis')
+  expect(result.current.proposal).toBeUndefined()
+  expect(result.current.sample).toBeUndefined()
+  expect(result.current.error).toContain('创作依据已变化')
+  const labels = { ...dimensions, notes:'写作习惯', avoid:'避免使用' }
+  render(<AdoptedPreferences adoption={result.current.adoption!} edit={result.current.edit}
+    labels={labels} values={result.current.values!} />)
+  fireEvent.click(screen.getByText('采纳时的推荐依据'))
+  expect(screen.getByText(/已采用经验 1 条 · 平台研究 2 条/)).toBeTruthy()
+  expect(screen.queryByText(/已验证试验/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name:'撤销全部采纳' }))
+  expect(result.current.values).toEqual({ ...values, notes:'原先手写的要求', voice:'专业务实' })
+  expect(result.current.adoption).toBeUndefined()
+  expect(rest).toHaveBeenCalledTimes(5)
+  const saved = await run('save')
+  expect(saved?.recommended).toBe(false)
+  expect(saved).not.toHaveProperty('recommendation_stamp')
 })
 
 it('does not forget the remaining adopted field after replacing another choice and asking again', async () => {

@@ -21,7 +21,7 @@ import { useState } from 'react'
 import { ScoreOverview } from './article-score'
 import { CreativeSettings } from './creative-settings'
 import { PlatformAppIcon } from './platform-app-icon'
-import { AdoptedPreferences } from './preference-adoption'
+import { AdoptedPreferences, RecommendationBasis } from './preference-adoption'
 import { dimensions, type StyleValues, type StyleVersion, useWritingPreferences } from './use-writing-preferences'
 import { WritingOutcomes } from './writing-outcomes'
 import { ReferenceWorks } from './writing-references'
@@ -257,7 +257,8 @@ function Learning({ model }: { model: Model }) {
       {report && <WritingOutcomes disabled={model.dirty || !!model.busy || !model.data?.active || model.creationDirty}
         focus={(sample, focus) => void model.run('edit_focus', { sample, focus })} report={report}
         select={(sample, included) => void model.run('outcome', { sample, included })} />}
-      {model.adoption && <AdoptedPreferences adoption={model.adoption} edit={model.edit} labels={labels} values={model.values!} />}
+      {model.adoption && <AdoptedPreferences adoption={model.adoption} edit={model.edit} labels={labels}
+        showBasis={!proposal} values={model.values!} />}
       {proposal && (
         <section className="space-y-2 border-l-2 border-primary/50 pl-3 text-sm" role="status">
           <p className="font-medium">{changes.length ? '建议调整' : '推荐与当前偏好一致'}</p>
@@ -280,15 +281,7 @@ function Learning({ model }: { model: Model }) {
             </div>
           ))}
           <p className="break-words text-muted-foreground">{proposal.reason}</p>
-          <details className="text-xs text-muted-foreground">
-            <summary className="cursor-pointer">推荐依据</summary>
-            <p className="mt-1">
-              主题与计划{' '}
-              {Object.entries(proposal.basis)
-                .filter(([, n]) => n > 0)
-                .map(([k, n]) => ' · ' + k + ' ' + n + ' 条')}
-            </p>
-          </details>
+          <RecommendationBasis basis={proposal.basis} />
         </section>
       )}
       {!model.dirty &&

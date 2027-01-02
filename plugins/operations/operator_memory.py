@@ -92,8 +92,8 @@ def terms(text):
     return words
 
 
-def retrieve(store, day, query, *, platform=""):
-    if not store.workspace or store.workspace.blocked(store.scope):
+def retrieve(store, day, query, *, platform="", db=None):
+    if not store.workspace or (store.workspace.blocked(store.scope) if db is None else not active(store, db)):
         return []
     from .learning.index import candidates
     from .trial_periods import verified
@@ -103,7 +103,7 @@ def retrieve(store, day, query, *, platform=""):
         if any(word in query for word in group):
             for word in group:
                 keywords.update(terms(word))
-    rows = candidates(store, day, query, platform, keywords)
+    rows = candidates(store, day, query, platform, keywords, db=db)
     from .learning.evidence import conflicts, provenance
 
     disputed = conflicts(rows, day)

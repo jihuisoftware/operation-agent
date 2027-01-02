@@ -1,24 +1,25 @@
 """Bounded state projections and lightweight worker liveness queries."""
+from contextlib import nullcontext
 import json
 import time
 from datetime import UTC, datetime
 
 
-def objects(store, kind, day=None, *, limit=None):
+def objects(store, kind, day=None, *, limit=None, db=None):
     if limit is not None and (type(limit) is not int or limit < 0):
         raise ValueError('读取数量必须为非负整数')
     if kind == 'inbox':
         from .messages import inbox_records
         return inbox_records(store, day, limit)
-    with store.connection() as db:
-        rows = [{**json.loads(row['data']), 'id': row['id'].removeprefix('reference-image:') if kind == 'source_image' else row['id']} for row in db.execute(
+    with store.connection() if db is None else nullcontext(db) as connection:
+        rows = [{**json.loads(row['data']), 'id': row['id'].removeprefix('reference-image:') if kind == 'source_image' else row['id']} for row in connection.execute(
             "SELECT id,data FROM objects WHERE kind=? AND (? IS NULL OR json_extract(data,'$.day')=?) ORDER BY created DESC LIMIT ?",
             (kind, day, day, -1 if limit is None else limit))]
 
         if store.scope:
-            labels = {r[0] for r in db.execute("SELECT name FROM directory.assistant_aliases WHERE topic_id=?", (store.scope['id'],))}
+            labels = {r[0] for r in connection.execute("SELECT name FROM directory.assistant_aliases WHERE topic_id=?", (store.scope['id'],))}
             if labels:
-                current=db.execute("SELECT name FROM directory.topics WHERE id=?", (store.scope['id'],)).fetchone()[0]
+                current = connection.execute("SELECT name FROM directory.topics WHERE id=?", (store.scope['id'],)).fetchone()[0]
                 for item in rows:
                     if item.get('scope_topic') in labels:
                         item.setdefault('original_topic_label',item['scope_topic'])

@@ -79,7 +79,7 @@ def test_partial_withdrawal_recomputes_suggestions_and_filters_model_inputs(desk
         with desk.connection() as db:
             current, _, _, rows = prefs.editor(desk, db, SITE, *version)
             report = writing_outcomes.collect(desk, db, current, version[1], SITE)
-        return writing_learning.context(desk, version[1], "2027-01-02", SITE, current, rows, report)["改稿统计"]
+        return writing_learning.context(current, rows, report)["改稿统计"]
 
     assert evidence()[0] == dict(scene=ordinary.SCENE, question_title_added=True)
     body = choose(desk, title, key, "body")

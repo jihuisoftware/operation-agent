@@ -277,6 +277,11 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
       setNotice(savedNotice(action, extra))
     } catch (reason) {
       if (!signal.aborted) {
+        if (adoption) {
+          setProposal(undefined)
+          setSample(undefined)
+        }
+
         if (action === 'edit_focus' || action === 'outcome') {
           setProposal(undefined)
           setError('改稿参考范围未确认，请重新加载核对。' + message(reason))

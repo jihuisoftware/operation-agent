@@ -93,16 +93,18 @@ def review(row, result, findings, day):
 
 def saved_findings(store, policy, row, day):
     """Keep the original platform's citations, excluding withdrawn or unavailable sources."""
-    from .operator_evidence import passages
     from .source_library import available_sources
+
+    sources = available_sources(store, policy, day, include_history=True)
+    return supported_findings(sources, policy, row, day)
+
+
+def supported_findings(sources, policy, row, day):
+    from .operator_evidence import passages
 
     findings = row.get("findings", [])
     ids = {item["source_id"] for item in findings}
-    sources = [
-        s
-        for s in available_sources(store, policy, day, include_history=True)
-        if s["id"] in ids
-    ]
+    sources = [s for s in sources if s["id"] in ids]
     public = {
         s["id"]: s["url"]
         for s in passages(sources, day, policy["topic"], limit=len(ids))

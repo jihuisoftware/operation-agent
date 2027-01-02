@@ -92,38 +92,20 @@ def suggestions(current, report):
     return ideas
 
 
-def context(store, policy, day, platform, current, rows, report=None):
+def context(current, rows, report):
     from .writing_outcomes import prompts
-    from .operator_experiments import lessons
-    from .operator_memory import retrieve
-    from .operator_targets import account_identity
-    from .platform_summary import saved_findings
 
-    with store.connection() as db:
-        # Card edits travel in the one per-work record alongside approval and verified feedback.
-        edits = observations(current, report, ordinary=True)
-        rows = writing_samples.usable(rows)
-        edits = [writing_edits.features(item) for item in edits]
-        scores = article_scores.evidence(current, rows, current['values']['scene'])
-        ratings = writing_style.ratings(current, rows)
-        scene = current['values']['scene']
-        signals = [{'反馈': mark['rating'], '场景': mark['scene'], '字数': rows[key]['length'],
-                    '问句标题': rows[key]['title'].endswith(('？', '?'))} for key, mark in ratings.items()
-                   if scene == writing_style.AUTO or mark['scene'] in (scene, writing_style.AUTO)]
-        if not store.workspace:
-            return {'写法反馈': signals, '改稿统计': edits, '文章评分': scores}
-        row = db.execute("SELECT data FROM directory.resources WHERE business_id=? AND kind='candidate' "
-                         "AND json_extract(data,'$.topic_id')=? AND json_extract(data,'$.platform')=?",
-                         (store.scope['business_id'], store.scope['id'], platform)).fetchone()
-        account = account_identity(db, store.scope['account'], platform)
-    findings = saved_findings(store, policy, json.loads(row[0]), day) if row else []
-    choices = retrieve(store, day, '长期偏好 写作口吻 标题 受众反馈 封面 ' + policy['topic'], platform=platform)
-    trials = [dict(variable=r['variable'], metric=r['metric'], guidance=r['guidance']) for r in lessons(store, day)
-              if account and all(o.get('platform') == platform and o.get('account_id') == account for o in r['observations'])]
+    # Card edits travel in the one per-work record alongside approval and verified feedback.
+    edits = [writing_edits.features(item) for item in observations(current, report, ordinary=True)]
+    rows = writing_samples.usable(rows)
+    scene = current['values']['scene']
+    scores = article_scores.evidence(current, rows, scene)
+    ratings = writing_style.ratings(current, rows)
+    signals = [{'反馈': mark['rating'], '场景': mark['scene'], '字数': rows[key]['length'],
+                '问句标题': rows[key]['title'].endswith(('？', '?'))} for key, mark in ratings.items()
+               if scene == writing_style.AUTO or mark['scene'] in (scene, writing_style.AUTO)]
     return {'写法反馈': signals, '改稿统计': edits, '文章评分': scores,
-            **({'创作采用': prompts(report, current['values']['scene'])} if report and not report.get("edits_only") else {}),
-            '已采用经验': [c['statement'][:240] for c in choices if not c['stale']],
-            '平台研究': [f['text'][:240] for f in findings[:5]], '已验证试验': trials}
+            **({'创作采用': prompts(report, scene)} if report and not report.get("edits_only") else {})}
 
 
 RULES = (
@@ -140,7 +122,7 @@ def _check_live(db, store, platform, version, policy, body, review, scene):
     db.execute("BEGIN")
     live, _, _, rows = prefs.editor(store, db, platform, version, policy, body)
     if review is not None:
-        _, latest = writing_outcomes.recommendation(store, db, live, policy, platform, body, scene)
+        _, latest, _ = writing_outcomes.recommendation(store, db, live, policy, platform, body, scene)
         if latest != review:
             raise DraftConflict(writing_outcomes.STALE)
     return live, rows
@@ -172,7 +154,7 @@ def generate(store, body):
         current, names, _, rows = prefs.editor(store, db, platform, version, policy, body)
         report = review = None
         if mode == "suggest" or body.get("recommended"):
-            report, review = writing_outcomes.recommendation(store, db, current, policy, platform, body, values["scene"])
+            report, review, guidance = writing_outcomes.recommendation(store, db, current, policy, platform, body, values["scene"])
     token = uuid.uuid4().hex
     if not store.lease(token):
         raise ValueError('当前主题有任务进行中，请稍后再试')
@@ -181,7 +163,7 @@ def generate(store, body):
         data = {'计划': project(policy), '平台': names[platform], '当前偏好': values}
         instruction = RULES
         if mode == 'suggest':
-            evidence = context(store, policy, day, platform, {**current, "values": values}, rows, report)
+            evidence = {**context({**current, "values": values}, rows, report), **guidance}
             if evidence["改稿统计"]:
                 instruction += '普通稿件的改稿统计按标题和正文分别提供，只参考给出的变化。缺少的部分不能推断其写法或修改原因。'
             if report and not report.get("edits_only"):

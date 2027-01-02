@@ -1,4 +1,5 @@
 """Searchable collected materials and explicit cross-day reuse scoped to the active topic."""
+from contextlib import nullcontext
 import hashlib
 import json
 
@@ -7,18 +8,21 @@ from .policy import local_day, now_iso
 from .store import encoded
 
 
-def pins(store, topic):
-    with store.connection() as db:
-        return {row[0] for row in db.execute(
+def pins(store, topic, *, db=None):
+    with store.connection() if db is None else nullcontext(db) as connection:
+        return {row[0] for row in connection.execute(
             "SELECT json_extract(data,'$.source_id') FROM objects WHERE kind='source_pin' "
             "AND json_extract(data,'$.scope_topic') COLLATE ops_topic=? AND json_extract(data,'$.enabled')=1", (topic,))}
 
 
-def available_sources(store, policy, day, *, include_history=False):
-    selected = pins(store, policy["topic"])
+def available_sources(store, policy, day, *, include_history=False, db=None):
+    from .store_reads import objects
+
+    selected = pins(store, policy["topic"], db=db)
     seen, rows = set(), []
     # Explicitly chosen material wins the bounded topic-model input budget.
-    sources = sorted(store.objects("source"), key=lambda row: row["id"] not in selected)
+    source_rows = store.objects("source") if db is None else objects(store, "source", db=db)
+    sources = sorted(source_rows, key=lambda row: row["id"] not in selected)
     for row in sources:
         eligible = row["id"] in selected or (row.get("day") == day and row.get("scope_topic", policy["topic"]) == policy["topic"])
         eligible = eligible or (include_history and row.get('scope_topic') == policy['topic'])
