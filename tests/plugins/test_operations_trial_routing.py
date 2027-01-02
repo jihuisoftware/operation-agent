@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from plugins.operations import model, operator_experiments, operator_memory, operator_plan, platform_discovery, runtime
+from plugins.operations import platform_trials
 from plugins.operations.policy import local_day
 from tests.plugins import test_operations_trial_generation as generate
 
@@ -94,8 +95,7 @@ def test_a_matching_login_does_not_override_the_actual_trial_owner(desk, expecte
     assert board(desk)["tasks"] == [task]
 
 
-@pytest.mark.parametrize("shared", [False, True])
-def test_real_trial_writing_and_comparison_follow_the_same_account(desk, monkeypatch, shared):
+def produce(desk, monkeypatch, shared=False):
     policy, day, _ = generate.setup(desk, monkeypatch, signed=True)
     slot = (day, "trial", desk.daily_slot)
     if shared:
@@ -125,9 +125,35 @@ def test_real_trial_writing_and_comparison_follow_the_same_account(desk, monkeyp
     rows = [dict(id=f"{account}-{content}", account_id=account, platform=SITE, day=day,
                  name="有效咨询", unit="人", definition="按人去重", content_id=content, value=value, window_hours=24)
             for account in ("other", "author") for content, value in ((draft["id"], 5), ("baseline", 1))]
+    return draft["id"], choice, rows
+
+
+def report(store):
+    draft, = platform_trials.drafts(store)
+    return platform_trials.record(store, draft["id"], dict(
+        action="report", revision=0, target_topic=store.scope["id"], epoch=store.scope["run_epoch"],
+        published_day=draft["day"], report_version=draft["reporting"]["version"], report_id="a"*32,
+        confirmed="yes", account_id="author", url="https://www.zhihu.com/question/123/answer/456"))
+
+
+def decision(store, state):
+    draft, = platform_trials.drafts(store)
+    return dict(action="application", revision=draft["revision"], target_topic=store.scope["id"],
+                epoch=store.scope["run_epoch"], version=draft["application"]["version"], choice=state)
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_real_trial_writing_and_comparison_follow_the_same_account(desk, monkeypatch, shared):
+    draft_id, choice, rows = produce(desk, monkeypatch, shared)
+    day = choice["trial_day"]
+    receipt = report(desk)
+    for row in rows:
+        if row["content_id"] == draft_id:
+            row["publication_key"] = receipt["publication_key"]
+    platform_trials.record(desk, draft_id, decision(desk, "applied"))
     comparisons, _ = operator_experiments.evidence_for_review(desk, choice, rows)
     assert [item["account_id"] for item in comparisons] == ["author"]
-    assert comparisons[0]["observed"] == ["author-" + draft["id"]]
+    assert comparisons[0]["observed"] == ["author-" + draft_id]
     later = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
     for observed in (day, later):
         period = [dict(row, day=observed, id=row["id"] + observed) for row in rows]

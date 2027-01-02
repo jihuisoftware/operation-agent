@@ -2,6 +2,7 @@ import { Button, Input } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import type { TrialWebCheck } from './article-reader'
+import { type Application, TrialApplication } from './trial-application'
 import { basisWarning, type TrialBasis, TrialBasisReview } from './trial-basis'
 import type { Measurement } from './trial-corrections'
 import { type Reporting, TrialPublication } from './trial-publication'
@@ -9,6 +10,7 @@ import { type DuplicateHandoff, type Handoff, MigratedTrial, OriginalOnly, Pendi
 import { TrialSamples } from './trial-samples'
 
 export interface TrialDraft {
+  application?: Application
   basis?: TrialBasis
   id: string
   topic_id: string
@@ -54,6 +56,7 @@ function TrialSummary({ row }: Pick<Props, 'row'>) {
       {row.unverified_handoff && ' · 需核对原稿'}
       {row.after_handoff && ' · 交接后已人工登记'}
       {row.publication_url && !row.after_handoff && ' · 已登记'}
+      {row.application?.state === 'pending' && ' · 待核对试验改动'}
     </summary>
     {row.basis && <TrialBasisReview basis={row.basis} reported={Boolean(row.publication_url)} />}
     <p className="whitespace-pre-wrap">{row.body}</p>
@@ -95,6 +98,7 @@ export function TrialRecord({ row, change }: Props) {
             {row.web_check ? <WebCheck check={row.web_check} /> : <p className="text-xs text-muted-foreground">
               尚未核对网页文字。若该站已学会读取正文，可在本主题搜索并打开这篇作品，预览后核对。
             </p>}
+            {row.application && <TrialApplication change={change} key={row.application.version} review={row.application} />}
             <TrialSamples account={accountField} attribution={attribution} change={change}
               key={row.sampling?.version} row={row} />
           </div>

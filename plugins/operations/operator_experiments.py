@@ -37,13 +37,18 @@ def specification(row, body, day):
     }
 
 
-def _subjects(store, task):
+def _subjects(store, row):
+    from .trial_application import reviewable
     from .trial_attribution import issues
 
+    task = row.get("trial_task_id")
     with store.connection() as db:
         db.execute("BEGIN")
+        if not reviewable(db, store.scope, row):
+            return None
         outputs = db.execute(
             """SELECT c.id,c.kind,json_extract(c.data,'$.platform') AS platform,
+                      json_extract(c.data,'$.content_id') AS original,
                       json_extract(c.data,'$.account') AS author,p.data AS receipt
                FROM objects c JOIN runs r ON r.id=json_extract(c.data,'$.run_id')
                JOIN operator_tasks t ON t.slot=r.slot AND t.day=r.day AND t.stage=r.stage
@@ -69,8 +74,17 @@ def _subjects(store, task):
             author = receipt.get("account_id") if item["author"] == "人工发布" else item["author"]
             if issues(receipt.get("web_check", {})) or receipt.get("account_id", author) != author:
                 author = None
-            authors[item["id"]] = (item["platform"], author)
+            post = None if item["original"] else receipt.get("publication_key")
+            authors[item["id"]] = (item["platform"], author, post, receipt.get("day", ""))
     return subjects, authors
+
+
+def _same_publication(actual, key, observation):
+    if not actual:
+        return True
+    platform, author, post, day = actual
+    return (key.platform == platform and key.account_id == author and observation["day"] >= day
+            and (not post or observation.get("publication_key") == post))
 
 
 def evidence_for_review(store, row, metrics):
@@ -79,7 +93,10 @@ def evidence_for_review(store, row, metrics):
     trial = row.get("experiment")
     if not trial:
         return [], ""
-    subjects, authors = _subjects(store, row.get("trial_task_id"))
+    selected = _subjects(store, row)
+    if selected is None:
+        return [], "尚未确认公开作品实际采用本次改动，暂不计入试验"
+    subjects, authors = selected
     # A general hypothesis has no platform until its first observation.
     # Continue that series on the original platform without changing the
     # user's saved preference or using the account currently signed in.
@@ -97,8 +114,7 @@ def evidence_for_review(store, row, metrics):
             continue
         if account is not None and account != key.account_id:
             continue
-        actual = authors.get(observation["content_id"])
-        if actual and actual != (key.platform, key.account_id):
+        if not _same_publication(authors.get(observation["content_id"]), key, observation):
             continue
         if trial["control"] and observation["content_id"] not in subjects | {trial["control"]}:
             continue
@@ -336,7 +352,8 @@ def lessons(store, day, *, platform=""):
     """Only apply trial findings to later planning; approvals and durable preferences stay human-owned."""
     if not store.workspace:
         return []
-    with store.workspace.connection() as db:
+    with store.connection() as db:
+        db.execute("BEGIN")
         if platform:
             from .learning.account_scope import current
 
@@ -347,6 +364,7 @@ def lessons(store, day, *, platform=""):
 
 def verified_trials(db, scope, day, *, platform="", account=""):
     from itertools import islice
+    from .trial_application import reviewable
 
     candidates = (
         json.loads(r[0])
@@ -365,7 +383,7 @@ def verified_trials(db, scope, day, *, platform="", account=""):
     if platform:
         eligible = (row for row in eligible if all(o.get("platform") == platform and o.get("account_id") == account
                                                   for o in row["observations"][-2:]))
-    return list(islice(eligible, 6))
+    return list(islice((row for row in eligible if reviewable(db, scope, row)), 6))
 
 
 def account_trials(db, scope, day, platform, account):

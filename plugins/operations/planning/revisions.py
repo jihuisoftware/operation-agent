@@ -72,12 +72,18 @@ DIRECTORY = counters(
 def stamp(directory, business):
     from . import limits
     from ..business_run import current
+    from ..learning.account_scope import confirmed
     from ..operator_memory import identity
+    from ..session_authority import revision
 
     with directory.connection() as db:
         db.execute("BEGIN")
         version = db.execute("SELECT version FROM plan_revision").fetchone()[0]
         inputs = [business, current(directory, db), version, limits.stamp(db, business)]
+        # A repeated check leaves the displayed decision usable. Switching
+        # away and back must refresh its version even when the name matches.
+        inputs.append([(site, author, revision(db, "scheduled_login", slot + ":" + site, ""))
+                       for site, (slot, author) in sorted(confirmed(db, business).items())])
         if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='inbound_messages'"
         ).fetchone():

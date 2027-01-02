@@ -21,15 +21,20 @@ def capture(candidate, versions, inputs, history, task):
             "trials": trials, "task": task if memories else None}
 
 
-def _binding(store, key, draft, refs):
-    scope = store.scope
+def _binding(scope, key, draft, refs):
     return identity("trial-basis-v1", scope["business_id"], scope["id"], scope["account"], key, draft, refs)
+
+
+def bound(scope, key, draft, data):
+    refs = data.get("references")
+    if refs and _binding(scope, key, draft, refs) == data.get("binding"):
+        return refs
 
 
 def record(store, db, key, draft, refs):
     from .store import encoded
 
-    data = {"references": refs, "binding": _binding(store, key, draft, refs)}
+    data = {"references": refs, "binding": _binding(store.scope, key, draft, refs)}
     db.execute("INSERT INTO objects VALUES (?,'trial_basis',?,?)",
                ("trial-basis:" + key, encoded(data), now_iso()))
 
@@ -97,9 +102,8 @@ class Reader:
     def describe(self, key, draft, raw):
         if not raw:
             return {"state": "unrecorded"}
-        data = json.loads(raw)
-        refs = data.get("references")
-        if not refs or _binding(self.store, key, draft, refs) != data.get("binding"):
+        refs = bound(self.store.scope, key, draft, json.loads(raw))
+        if not refs:
             return {"state": "mismatch"}
         result = {}
         for group in ("sources", "experience", "trials"):

@@ -3,7 +3,7 @@
 import json
 
 from . import portable_handoffs, trial_attribution, trial_basis, trial_handoffs, trial_reports, trial_web_check
-from . import trial_byline, trial_corrections, trial_publication, trial_samples
+from . import trial_application, trial_byline, trial_corrections, trial_publication, trial_samples
 from .business_run import active
 from .policy import now_iso, local_day
 from .store import encoded
@@ -38,8 +38,12 @@ def drafts(store, day=None):
                 if not trial_handoffs.live(draft, platform):
                     flags[key]["inactive_trial"] = True
             if raw["receipt"]:
+                saved = json.loads(raw["receipt"])
+                if raw["basis"] and (proof := trial_application.link(
+                    db, store.scope, key, draft, saved, json.loads(raw["basis"])
+                )):
+                    flags[key]["application"] = trial_application.describe(store, db, draft, platform, saved, proof)
                 if "basis" in flags[key] and not flags[key].get("inactive_trial"):
-                    saved = json.loads(raw["receipt"])
                     if not saved.get("after_handoff"):
                         flags[key]["sampling"] = trial_corrections.review(
                             store, db, key, draft, platform, saved, basis.day, basis.policy["timezone"])
@@ -120,6 +124,8 @@ def record(store, key, body):
         return trial_publication.status(store, key, body)
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
+        if body.get("action") == "application":
+            return trial_application.decide(store, db, key, body)
         policy = json.loads(db.execute("SELECT data FROM settings WHERE id=1").fetchone()[0])
         day = local_day(policy)
         draft, candidate = target(store, db, key, body)

@@ -327,7 +327,7 @@ export function OperatorPage({
     } catch (reason) {
       setError(String(reason))
 
-      if (reporting) { setRevision(n => n + 1) }
+      if (reporting || action === 'application') { setRevision(n => n + 1) }
     } finally {
       setBusy(false)
     }
