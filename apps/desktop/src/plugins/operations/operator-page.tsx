@@ -9,6 +9,7 @@ import { type BusinessCard, PendingMessages, TaskList } from './operator-tasks'
 import { PlanningLimits, type TopicLimits } from './planning-limits'
 import { type Candidate, PlatformCandidates, usePlatformText } from './platform-candidates'
 import { Problem, readableError } from './simple-problem'
+import { reportPublication } from './trial-publication'
 import { type TrialDraft, TrialRecord } from './trial-record'
 import { type WeeklyDecision, WeeklySummary } from './weekly-decisions'
 import {
@@ -310,20 +311,23 @@ export function OperatorPage({
     setBusy(true)
     setError('')
 
+    const reporting = path === 'trials' && action === 'report'
+
     try {
-      await ctx.rest('/operator/' + path + '/' + row.id, {
-        method: 'POST',
-        body: {
-          action,
-          revision: row.revision,
-          epoch: data?.epoch,
-          target_topic: topic,
-          ...fields
-        }
-      })
+      if (reporting) {
+        await reportPublication(ctx, row.id, row.revision, data?.epoch, topic, fields)
+      } else {
+        await ctx.rest('/operator/' + path + '/' + row.id, {
+          method: 'POST',
+          body: { action, revision: row.revision, epoch: data?.epoch, target_topic: topic, ...fields }
+        })
+      }
+
       setRevision(n => n + 1)
     } catch (reason) {
       setError(String(reason))
+
+      if (reporting) { setRevision(n => n + 1) }
     } finally {
       setBusy(false)
     }

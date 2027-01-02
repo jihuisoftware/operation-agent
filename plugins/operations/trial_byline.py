@@ -20,15 +20,24 @@ def _author(account, challenge, observed):
     return "same" if observed == expected else "different"
 
 
+def declared_zone(receipt):
+    # Only explicitly dated forms save a zone. The local write receipt is
+    # deliberately left out of transfers and is not evidence of the date.
+    zone = receipt.get("publication_timezone")
+    if isinstance(zone, str) and zone and (receipt.get("after_handoff") or receipt.get("origin") == "operator"):
+        return zone
+    return None
+
+
 def _day(receipt, published):
     if published == "":
         return "unknown"
     if not isinstance(published, str) or not INSTANT.fullmatch(published) or published.endswith("-00:00"):
         raise ValueError("发布时间需要明确时区")
     instant = datetime.fromisoformat(published)
-    zone = receipt.get("publication_timezone")
+    zone = declared_zone(receipt)
     # Older reports stored the day the operator filled out the form.
-    if not receipt.get("after_handoff") or not zone or instant > datetime.now(UTC):
+    if not zone or instant > datetime.now(UTC):
         return "unknown"
     try:
         day = instant.astimezone(ZoneInfo(zone)).date().isoformat()

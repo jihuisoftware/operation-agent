@@ -4,6 +4,7 @@ import { useState } from 'react'
 import type { TrialWebCheck } from './article-reader'
 import { type MetricSample, SampleFields, SampleTime } from './metric-samples'
 import { basisWarning, type TrialBasis, TrialBasisReview } from './trial-basis'
+import { type Reporting, TrialPublication } from './trial-publication'
 import { type DuplicateHandoff, type Handoff, MigratedTrial, OriginalOnly, PendingCopy, TrialReport, WebCheck } from './trial-report'
 
 export interface TrialDraft {
@@ -30,6 +31,8 @@ export interface TrialDraft {
   after_handoff?: boolean
   web_check?: TrialWebCheck | null
   publication_day?: string
+  publication_timezone?: string
+  reporting?: Reporting
   revision: number
   measurements?: Measurement[]
 }
@@ -57,6 +60,7 @@ function TrialSummary({ row }: Pick<Props, 'row'>) {
       {row.transfer_block && ' · 已有迁移记录'}
       {row.unverified_handoff && ' · 需核对原稿'}
       {row.after_handoff && ' · 交接后已人工登记'}
+      {row.publication_url && !row.after_handoff && ' · 已登记'}
     </summary>
     {row.basis && <TrialBasisReview basis={row.basis} reported={Boolean(row.publication_url)} />}
     <p className="whitespace-pre-wrap">{row.body}</p>
@@ -96,7 +100,7 @@ export function TrialRecord({ row, change }: Props) {
         row.trial_started &&
         (row.publication_url ? (
           <div className="space-y-2">
-            {row.after_handoff && <p>实际发布日期 · {row.publication_day}</p>}
+            {row.publication_day && <PublicationDate row={row} />}
             <p className="break-all text-sm">{row.publication_url}</p>
             {row.web_check ? <WebCheck check={row.web_check} /> : <p className="text-xs text-muted-foreground">
               尚未核对网页文字。若该站已学会读取正文，可在本主题搜索并打开这篇作品，预览后核对。
@@ -136,7 +140,7 @@ export function TrialRecord({ row, change }: Props) {
                   {label}
                   <Input
                     maxLength={200}
-                    min={key === 'window_hours' ? 1 : undefined}
+                    min={key === 'window_hours' ? 1 : key === 'day' ? row.publication_day : undefined}
                     onChange={e => setSample({ ...sample, [key]: e.target.value })}
                     required={key !== 'unit'}
                     step={key === 'window_hours' ? 1 : key === 'value' ? 'any' : undefined}
@@ -156,7 +160,10 @@ export function TrialRecord({ row, change }: Props) {
             {row.handoff.reconcile_only && <OriginalOnly />}
             <TrialReport day={row.day} handoff={row.handoff} key={row.handoff.version} submit={fields => change('release', fields)} />
           </>
-        ) : !row.inactive_trial && (
+        ) : !row.inactive_trial && (row.reporting ? (
+          <TrialPublication bound={bound} day={row.day} key={row.reporting.version} review={row.reporting}
+            submit={fields => change('report', fields)} />
+        ) : (
           <form
             className="flex flex-wrap gap-2"
             onSubmit={e => {
@@ -164,6 +171,7 @@ export function TrialRecord({ row, change }: Props) {
               void change('release', { url, ...attribution })
             }}
           >
+            <p className="basis-full text-xs text-muted-foreground">当前服务按登记日记录，跨天补登请先更新服务。</p>
             {accountField}
             <Input
               aria-label="公开作品链接"
@@ -176,7 +184,17 @@ export function TrialRecord({ row, change }: Props) {
             />
             <Button type="submit">登记已人工发布</Button>
           </form>
-        ))}
+        )))}
     </details>
   )
+}
+
+function PublicationDate({ row }: Pick<Props, 'row'>) {
+  if (row.after_handoff) { return <p>实际发布日期 · {row.publication_day}</p> }
+
+  if (row.publication_timezone) {
+    return <p>实际发布日期 · {row.publication_day}（{row.publication_timezone}）</p>
+  }
+
+  return <p>登记日期 · {row.publication_day}（未确认实际发布日期）</p>
 }

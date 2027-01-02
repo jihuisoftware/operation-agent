@@ -79,8 +79,13 @@ def require_new_post(db, platform, url):
     return post
 
 
-def release(store, db, key, draft, candidate, body, today, account):
-    day, handed = published_day(store, db, key, draft, body, today, account, candidate)
+def release(store, db, key, draft, candidate, body, today, account, *, zone):
+    if body.get("action") == "report":
+        from .trial_publication import confirmed_day
+        day = confirmed_day(store, db, key, draft, candidate, mark(db, key), body, today, zone, account)
+        handed = False
+    else:
+        day, handed = published_day(store, db, key, draft, body, today, account, candidate)
     if not handed and trial_handoffs.duplicate(trial_handoffs.snapshot(db), key, draft):
         raise ValueError(trial_handoffs.CONFLICT)
     if not handed and draft.get("account") == "人工发布" and portable_handoffs.block(store, db, draft):

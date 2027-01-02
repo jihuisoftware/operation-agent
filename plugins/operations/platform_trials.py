@@ -5,6 +5,7 @@ import json
 from math import isfinite
 
 from . import portable_handoffs, trial_attribution, trial_basis, trial_handoffs, trial_reports, trial_web_check
+from . import trial_byline, trial_publication
 from .business_run import active
 from .metric_basis import duration, publication_key
 from .metric_samples import fields as sample_fields
@@ -51,9 +52,12 @@ def drafts(store, day=None):
                     flags[key]["unverified_handoff"] = True
             elif duplicate := trial_handoffs.duplicate(effects, key, draft):
                 flags[key]["duplicate_handoff"] = duplicate
-            elif draft.get("account") == "人工发布" and not flags[key].get("inactive_trial"):
-                if status := portable_handoffs.block(store, db, draft):
+            elif not draft.get("content_id") and not draft.get("restored_trial") and not flags[key].get("inactive_trial"):
+                if draft.get("account") == "人工发布" and (status := portable_handoffs.block(store, db, draft)):
                     flags[key]["transfer_block"] = status
+                elif draft.get("trial_started"):
+                    flags[key]["reporting"] = trial_publication.review(
+                        store, db, key, draft, platform, mark, basis.day, basis.policy["timezone"])
     for raw in rows:
         row = json.loads(raw["data"])
         receipt = json.loads(raw["receipt"]) if raw["receipt"] else {}
@@ -66,6 +70,7 @@ def drafts(store, day=None):
             "publication_url": receipt.get("url", ""),
             "publication_account": receipt.get("account_id", ""),
             "publication_day": receipt.get("day"),
+            "publication_timezone": trial_byline.declared_zone(receipt),
             "after_handoff": receipt.get("after_handoff", False),
             "web_check": trial_web_check.display(row, receipt),
             "handoff": pending.get(raw["id"]),
@@ -127,6 +132,8 @@ def _account(draft, receipt, body):
 
 
 def record(store, key, body):
+    if body.get("action") == "report_status":
+        return trial_publication.status(store, key, body)
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         policy = json.loads(db.execute("SELECT data FROM settings WHERE id=1").fetchone()[0])
@@ -140,10 +147,13 @@ def record(store, key, body):
         if receipt["revision"] != body.get("revision"):
             raise ValueError("登记记录已变化，请刷新")
         receipt["account_id"] = _account(draft, receipt, body)
-        if body.get("action") == "release" and not old:
-            receipt.update(trial_reports.release(store, db, key, draft, candidate, body, day, receipt["account_id"]))
-            if receipt["after_handoff"]:
+        if body.get("action") in ("release", "report") and not old:
+            receipt.update(trial_reports.release(store, db, key, draft, candidate, body, day, receipt["account_id"],
+                                                 zone=policy["timezone"]))
+            if receipt["after_handoff"] or body["action"] == "report":
                 receipt["publication_timezone"] = policy["timezone"]
+            if body["action"] == "report":
+                receipt["desktop_report"] = trial_publication.digest(store, key, draft, receipt, body)
         elif body.get("action") == "measure" and old:
             sample = measurement(body, day, receipt)
             dimensions = [key, sample["day"], sample["name"], sample["definition"], sample["unit"]]
@@ -179,7 +189,7 @@ def record(store, key, body):
             "INSERT INTO objects VALUES (?,'platform_receipt',?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
             ("receipt:" + key, encoded(receipt), now_iso()),
         )
-    return receipt
+    return {k: v for k, v in receipt.items() if k != "desktop_report"}
 
 
 def subject_accounts(store, candidate):
