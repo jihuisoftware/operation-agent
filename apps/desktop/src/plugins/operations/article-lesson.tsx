@@ -1,14 +1,15 @@
 import { Button } from '@hermes/plugin-sdk'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { attributionWarning, bylineText } from './article-byline'
-import { type ArticleApi, type ArticleMode, articlePath, type ArticleResponse, type Candidate, inspectArticle, type Preview, type SearchResults, supportedArticle } from './article-reader'
+import { type ArticleApi, type ArticleMode, articlePath, type ArticleResponse, type Candidate, inspectArticle, type Preview, saveArticle, type SearchResults, supportedArticle } from './article-reader'
 import { ArticleResults } from './article-results'
 import { routeOfArticle } from './article-route'
 import { ArticleVersions, layouts } from './article-versions'
 import { observationText } from './draft-observation'
 import type { LessonPage } from './search-lesson-reader'
 import type { Guest } from './types'
+import { useSearchPage } from './use-search-page'
 
 interface Props {
   busy: boolean
@@ -64,20 +65,12 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
   const [draftAvailable, setDraftAvailable] = useState(false)
   const state = current.article
 
-  useEffect(() => {
-    const clear = () => {
-      setCandidate(undefined)
-      setPreview(undefined)
-    }
+  const clear = useCallback(() => {
+    setCandidate(undefined)
+    setPreview(undefined)
+  }, [])
 
-    const events = ['did-start-navigation', 'did-navigate-in-page']
-
-    for (const event of events) {guest.addEventListener(event, clear)}
-
-    return () => {
-      for (const event of events) {guest.removeEventListener(event, clear)}
-    }
-  }, [guest])
+  const visit = useSearchPage(guest, clear)
 
   useEffect(() => {
     if (!preview && !candidate) {return}
@@ -110,20 +103,32 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
 
   function accept(item: Preview | Candidate) {
     if (!recent) {return}
+    const version = visit.current
 
     void task(async page => {
-      const saving = 'preview' in item
+      const check = () => {
+        if (version !== visit.current || page.signal?.aborted || articlePath(page, recent) !== item.path) {
+          throw new Error('已离开原文，请重新核对资料库和当前页面')
+        }
+      }
 
-      if (articlePath(page, recent) !== item.path) {throw new Error('已离开原文，请重新确认')}
+      if ('preview' in item) {
+        setPreview(undefined)
+        const { result, recovered } = await saveArticle(current, recent, item, api, check)
+        update(result, recovered ? '已核对原回执，文章已入库，未重复保存。' : '已保存到当前主题的资料库。')
 
-      const result = await api(saving ? 'article_save' : 'article_adopt', {
+        return
+      }
+
+      check()
+
+      const result = await api('article_adopt', {
         revision: current.revision, search: recent.search, ...item
       })
 
-      page.assertCurrent()
-      setCandidate(undefined)
-      setPreview(undefined)
-      update(result, saving ? '已保存到当前主题的资料库。' : '已确认正文步骤。请再打开两篇不同的文章，分别试跑。')
+      check()
+      clear()
+      update(result, '已确认正文步骤。请再打开两篇不同的文章，分别试跑。')
     })
   }
 

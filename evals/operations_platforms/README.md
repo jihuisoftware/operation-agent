@@ -73,6 +73,18 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-sch
 
 ## 搜索结果与公开正文
 
+### 正文保存断线后的只读核对
+
+在项目测试环境运行 `scripts/run_tests.sh tests/plugins/test_operations_article_receipt.py`，再执行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/article_receipt_rollback.py`。保留基线 `8630afc7ef`。六个进程交替加载旧版和当前插件，使用临时业务与合成公开文章，禁止联网。
+
+1. 旧版验证搜索与正文步骤，确认保存一篇文章。新版不能用缺少回执的旧记录推断本次提交成功。
+2. 新版独立预览并确认同一篇文章，模拟保存响应丢失。回退后尝试重用凭据，旧版必须拒绝重复保存。
+3. 再升级后重复只读核对同一回执。旧版随后开启新预览，新版不得重新使用已被替换的回执。
+
+每步核对来源、采集额度及原观察记录。最终应有一条来源、一次采集扣额、一条搜索观察和两条获确认的阅读观察，未确认的预览不计入。另见[桌面断线测试](../../apps/desktop/src/plugins/operations/article-receipt.test.tsx)。
+
+### 离线网页识别与隐私检查
+
 隐私回归使用合成数据。搜索演练在真实输入框关联的说明中放入「認証コード」，检查入口识别被拒、值读取次数为零且没有结果页请求。正文演练对三种布局和两种路径插入不同语言的密码、验证、支付和私信标记，要求嵌入页只返回空结果。移除标记后还要能识别版式变化。
 
 运行 `scripts/run_tests.sh tests/plugins/test_operations_lesson_privacy.py` 执行独立的后台检查。测试给出与合成敏感内容完全匹配的预览摘要，私有接口仍须拒绝入库。之后保存一篇正常原文，核实被拒的标记未出现在两份 SQLite 库的逻辑记录、测试日志、业务备份清单和同一主题的动作诊断中。测试不涉及第三方浏览器历史、系统截图或已删除的磁盘内容。

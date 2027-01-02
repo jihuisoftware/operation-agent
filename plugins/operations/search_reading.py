@@ -114,7 +114,7 @@ def context(store, db, lesson, body):
         return lesson.get("recent")
     _group(store, db, lesson, body)
     picked = lesson.get("picked")
-    if not picked or body["action"] not in ("article_begin", "article_observe", "article_finish", "article_save"):
+    if not picked or body["action"] not in ("article_begin", "article_observe", "article_finish", "article_save", "article_receipt"):
         raise ValueError(STALE)
     if body["action"] == "article_begin" and (body["mode"] != "read" or body.get("guard_version") != 1):
         raise ValueError(STALE)

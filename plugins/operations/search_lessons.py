@@ -294,7 +294,7 @@ def request(store, body):
     rejected = None
     key = (store.scope["id"], body["account"], body["site"])
     with store.connection() as db:
-        db.execute("BEGIN IMMEDIATE")
+        db.execute("BEGIN" if action == "article_receipt" else "BEGIN IMMEDIATE")
         window = _binding(store, db, body)
         origin = learning_origin(db, body["site"], body["account"])
         row = db.execute("SELECT revision,data FROM directory.search_lessons WHERE topic=? AND account=? AND site=?",
@@ -313,7 +313,7 @@ def request(store, body):
             if changed:
                 search_schedule.stop_waiting(lesson)
                 search_reading.clear(lesson)
-            if action != "article_history" and action not in search_materials.FIELDS:
+            if action not in ("article_history", "article_receipt") and action not in search_materials.FIELDS:
                 db.execute("""INSERT INTO directory.search_lessons VALUES (?,?,?,?,?)
                               ON CONFLICT(topic,account,site) DO UPDATE SET revision=excluded.revision,data=excluded.data""",
                            (*key, revision, json.dumps(lesson)))

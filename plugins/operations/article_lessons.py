@@ -23,6 +23,7 @@ FIELDS = {
     "article_finish": {"revision", "search", "attempt", "layout", "digest"},
     "article_adopt": {"revision", "search", "path", "layout", "candidate"},
     "article_save": {"revision", "search", "path", "title", "text", "preview"},
+    "article_receipt": {"revision", "search", "preview", "digest"},
     "article_compare": {"revision", "search", "path", "preview"},
     "article_byline_begin": {"revision", "search", "path", "preview"},
     "article_byline_finish": {"revision", "search", "path", "attempt", "layout", "digest", "author", "published"},
@@ -77,7 +78,8 @@ def view(lesson):
     # Earlier renderers must not mistake an unsupported combination for drift.
     protocol = LAYOUT_PROTOCOLS.get(article["rule"]["layout"], 0) if article.get("rule") else 1
     return {"article": {"protocol": protocol, "layouts": LAYOUTS, "wait_for_body": True,
-                        "supports_history": True, "supports_open": True, **{key: article[key] for key in (
+                        "supports_history": True, "supports_open": True, "supports_save_receipt": True,
+                        **{key: article[key] for key in (
         "rule", "version", "passes", "blocked", "previous", "restored_from", "verified_at") if key in article}}}
 
 
@@ -294,6 +296,9 @@ def _confirm(store, db, lesson, body, origin, recent, window):
         attach(db, identity, url,
                Observation("search-" + recent.get("origin_token", recent["token"]), window["id"], "search", (url,), recent["observed"]),
                Observation("read-" + decision["token"], window["id"], "read", (url,), decision["observed"]))
+        # Replace the one-use decision with a read-only receipt. Starting
+        # another observation clears this slot, including on older desktops.
+        recent["decision"] = dict(mode="saved", source=identity, token=decision["token"], expires=decision["expires"])
         return {"source_id": identity}, False
     if decision["layout"] != body["layout"]:
         raise ValueError(STALE)
@@ -345,6 +350,12 @@ def handle(store, db, lesson, body, window, session, origin):
         raise ValueError(STALE)
     if action == "article_begin":
         return _begin(store, db, lesson, body, window, recent)
+    if action == "article_receipt":
+        decision = recent.get("decision", {})
+        if (decision.get("mode") != "saved" or decision["expires"] <= time.time()
+                or not isinstance(body["preview"], str) or _hash(lesson, body["preview"]) != decision["token"]):
+            raise ValueError(STALE)
+        return article_sources.receipt(db, origin, decision, window["id"], body["digest"]), False
     if action in article_navigation.FIELDS:
         return article_navigation.handle(store, db, lesson, body, window, recent, origin), False
     if action == "article_observe":

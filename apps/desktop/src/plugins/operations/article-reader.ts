@@ -41,6 +41,7 @@ export interface ArticleLesson {
   protocol: number
   supports_history?: boolean
   supports_open?: boolean
+  supports_save_receipt?: boolean
   restored_from?: number
   verified_at?: string
   wait_for_body?: boolean
@@ -84,6 +85,7 @@ export interface ArticleResponse {
   candidate?: string
   preview?: string
   source_id?: string
+  saved_digest?: string
 }
 
 export interface TrialWebCheck {
@@ -348,6 +350,52 @@ function validResult(result: ArticleResponse, current: ArticleResponse, byline?:
   }
 
   return result.article
+}
+
+export async function saveArticle(current: ArticleResponse, recent: SearchResults, item: Preview, api: ArticleApi, check: () => void) {
+  const binding = { revision: current.revision, search: recent.search }
+  const uncertain = '入库结果未确认，请到当前主题的资料库核对。不会自动重复保存。'
+  let saved: ArticleResponse | undefined
+  let reason = ''
+
+  check()
+
+  try {
+    saved = await api('article_save', { ...binding, ...item })
+  } catch (error) {
+    if (error instanceof Error) {reason = error.message}
+  }
+
+  check()
+
+  const canCheck = current.article?.supports_save_receipt === true
+
+  if (typeof saved?.source_id === 'string' && saved.source_id && (!canCheck || /^[a-f0-9]{64}$/.test(saved.source_id))) {
+    validResult(saved, current)
+
+    if (saved.revision !== current.revision) {throw new SearchInterrupted(stale)}
+
+    return { result: saved, recovered: false }
+  }
+
+  const message = reason ? `${reason} ${uncertain}` : uncertain
+
+  if (!canCheck) {throw new Error(message)}
+
+  // The server may already have committed. Only ask about the original preview.
+  const digest = await fingerprint(item.path, item.title, item.text)
+  check()
+  const result = await api('article_receipt', { ...binding, preview: item.preview, digest }).catch(() => undefined)
+  check()
+
+  if (!result || result.revision !== current.revision || result.saved_digest !== digest ||
+      !/^[a-f0-9]{64}$/.test(result.source_id ?? '')) {
+    throw new Error(message)
+  }
+
+  validResult(result, current)
+
+  return { result, recovered: true }
 }
 
 async function startComparison(page: LessonPage, begin: Record<string, unknown>, api: ArticleApi, item: Comparison, check: () => void) {
