@@ -92,57 +92,45 @@ def test_distributed_title_is_opt_in_and_direction_follows_the_right_account(
     assert [r["origin"]["site"] for r in feedback.catalog(topic)["items"]] == ["douyin"]
 
 
-def history(store, values):
-    from plugins.operations import site_publications, site_publication_receipts
+def history(store, values, *, roots=None):
+    """Approve each historical manuscript independently, then simulate its 24-hour reading."""
     from unittest.mock import patch
 
+    from plugins.operations import site_publications as sites, site_publication_receipts as receipts
+
     policy = store.policy()[1]
-    with store.connection() as db:
-        row = json.loads(
-            db.execute("SELECT data FROM objects WHERE kind='site_release'").fetchone()[
-                0
-            ]
-        )
-        content = json.loads(
-            db.execute("SELECT data FROM objects WHERE id='sample'").fetchone()[0]
-        )
-        for i, value in enumerate(values):
-            at = datetime.now(UTC) - timedelta(days=i + 2)
-            key = "sample" if not i else f"prior-{i}"
-            name = "春茶" if not i else f"旧茶{i}"
-            if i:
-                db.execute(
-                    "INSERT INTO objects VALUES (?,'content',?,?)",
-                    (key, json.dumps(dict(content, title=name)), at.isoformat()),
-                )
-            post = dict(
-                row,
-                id=row["id"] if not i else f"site-release:{i:032x}",
-                content_id=key,
-                title=name,
-                first_seen=at.isoformat(),
-                created=at.isoformat(),
-            )
-            measured = at + timedelta(hours=24)
-            proof = dict(
-                id=f"p{i}",
-                url=post["origin"] + f"/article/p{i}",
-                counts={"likes": value},
-            )
-            with (
-                patch.object(
-                    site_publication_receipts,
-                    "now_iso",
-                    return_value=measured.isoformat(),
-                ),
-                patch.object(
-                    site_publication_receipts,
-                    "local_day",
-                    return_value=local_day(policy, measured),
-                ),
-            ):
-                site_publication_receipts._sample(store, db, post, proof, 24)
-            site_publications.save(db, post)
+    first, = store.objects("site_release")
+    site = first["site"]
+    for index, value in enumerate(values):
+        at = datetime.now(UTC) - timedelta(days=index + 2)
+        measured = at + timedelta(hours=24)
+        release = first["id"]
+        if index:
+            key, title = f"prior-{index}", f"旧茶{index}"
+            work = dict(title=title, body=first["body"], asset_ids=first["media"], source_ids=[],
+                        authorship={"kind": "human_original", "declared": True})
+            if roots and index in roots:
+                work["revision_root_id"] = roots[index]
+            store.put("content", work, key)
+            page = sites.catalog(store, key)
+            targets = {row["site"]: row["binding"] for row in page["options"] if row["site"] == site}
+            sites.change(store, key, dict(action="approve", review=page["review"], targets=targets, confirmed=True))
+            cmd = claim(store)
+            prepare(store, cmd)
+            permit(store, cmd)
+            posted = report(cmd)
+            posted["post"].update(id=f"p{index}", title=title, url=first["origin"] + f"/article/p{index}")
+            store.acknowledge(cmd["id"], "web", posted, write_attempt=cmd["write_attempt"])
+            release = cmd["payload"]["site_release"]
+        with store.connection() as db:
+            row = sites.load(db, release)
+            assert row["state"] == "published"
+            row["first_seen"] = at.isoformat()
+            proof = dict(id=row["post_id"], url=row["url"], counts={"likes": value})
+            with (patch.object(receipts, "now_iso", return_value=measured.isoformat()),
+                  patch.object(receipts, "local_day", return_value=local_day(policy, measured))):
+                receipts._sample(store, db, row, proof, 24)
+            sites.save(db, row)
 
 
 def test_auto_feedback_uses_prior_peers_and_invalidates_on_conflict(topic):
@@ -159,7 +147,8 @@ def test_auto_feedback_uses_prior_peers_and_invalidates_on_conflict(topic):
         assert feedback.current(topic, db, refs)
         measured = json.loads(
             db.execute("""SELECT data FROM objects WHERE kind='metric'
-            AND json_extract(data,'$.content_id')='prior-1'""").fetchone()[0]
+            AND json_extract(data,'$.content_id')='prior-1'
+            AND json_extract(data,'$.window_hours')=24""").fetchone()[0]
         )
         db.execute(
             "INSERT INTO objects VALUES ('conflict','metric',?,?)",

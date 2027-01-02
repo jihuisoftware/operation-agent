@@ -21,6 +21,7 @@ interface Comparison {
   name: string
   value?: number
   median?: number
+  peers?: { title: string; day: string; value: number }[]
   reason?: string
   direction: 'extend' | 'reframe' | ''
 }
@@ -62,6 +63,39 @@ interface ComparisonProps {
   choose: (direction: PublishedPost['direction']) => void
 }
 
+function ComparisonResult({ result }: { result: Comparison }) {
+  const peers = result.peers ?? []
+
+  return (
+    <div className="space-y-1 text-xs text-muted-foreground">
+      <p>
+        24 小时{result.name} ·{' '}
+        {result.value !== undefined && result.median !== undefined && (
+          <>
+            本篇 {result.value} · 此前三篇中位数 {result.median} ·{' '}
+          </>
+        )}
+        {result.reason || directions.find(d => d.id === result.direction)?.label}
+      </p>
+      {!!peers.length && (
+        <details>
+          <summary className="cursor-pointer py-1">查看对比依据 · {peers.length} 篇</summary>
+          <p>按首次核实时间从近到远排列，同一原稿的多个版本只算一篇。以下标题和读数仅供本地核对。</p>
+          <ol aria-label={`对比作品的 24 小时${result.name}`} className="mt-2 space-y-1">
+            {peers.map(({ title, day, value }, index) => (
+              <li className="flex items-baseline gap-2" key={`${day}-${index}`}>
+                <time className="shrink-0 tabular-nums" dateTime={day}>{day}</time>
+                <span className="min-w-0 flex-1 break-words text-foreground">{title}</span>
+                <span className="shrink-0 tabular-nums">{value}</span>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+    </div>
+  )
+}
+
 function ComparisonOptions({ post, busy, choose }: ComparisonProps) {
   const result = post.comparison
 
@@ -88,17 +122,7 @@ function ComparisonOptions({ post, busy, choose }: ComparisonProps) {
           ))}
         </div>
       </details>
-      {result && (
-        <p className="text-xs text-muted-foreground">
-          24 小时{result.name} ·{' '}
-          {result.value !== undefined && (
-            <>
-              本篇 {result.value} · 此前三篇中位数 {result.median} ·{' '}
-            </>
-          )}
-          {result.reason || directions.find(d => d.id === result.direction)?.label}
-        </p>
-      )}
+      {result && <ComparisonResult result={result} />}
     </>
   )
 }

@@ -82,7 +82,6 @@ def options(store, db):
 
 def edition(store, db, identity, version, policy):
     from . import creative_cards, draft_feedback, revision_lineage
-    from .content import validate_content
 
     row = db.execute(
         "SELECT data FROM objects WHERE kind='content' AND id=?", (identity,)
@@ -118,33 +117,53 @@ def edition(store, db, identity, version, policy):
     analysis_publication.check(
         db, {"kind": "publish", "content": content, "human_review": True}, policy
     )
-    signatures = publication_sources.snapshot(db, policy, content)
-    consent = asset_consent.revisions(db, content, store)
+    return review_inputs(store, db, content, version, policy, fingerprint)
+
+
+def review_inputs(store, db, content, version, policy, fingerprint, *, cache=None):
+    """Rebuild the approved edition for distribution and later topic feedback."""
+    from .content import validate_content
+
+    # Repeated releases may share every image. Cache only inside a single read transaction.
+    cache = {} if cache is None else cache
+    signatures = publication_sources.snapshot(db, policy, content, cache=cache.setdefault("sources", {}))
     ids = content.get("asset_ids", [])
-    if consent is None or len(ids) > 18 or len(ids) != len(set(ids)):
+    if (not isinstance(ids, list) or len(ids) > 18 or not all(isinstance(key, str) for key in ids)
+            or len(ids) != len(set(ids))):
         raise ValueError(asset_consent.CHANGED)
-    files = []
-    for key in ids:
-        image = json.loads(
-            db.execute(
-                "SELECT data FROM objects WHERE id=? AND kind='asset'", (key,)
-            ).fetchone()[0]
-        )
-        if image.get("sha256") != key:
-            raise ValueError(asset_consent.CHANGED)
-        files.append({"id": key, "name": image["name"], "file": image["file"]})
+    media = cache.setdefault("media", {})
+    order = tuple(ids)
+    if order not in media:
+        media[order] = _review_media(store, db, content, ids)
+    consent, files = media[order]
     validate_content(content, [{"id": key} for key in signatures], files)
     proof = digest(
-        [store.scope["id"], identity, version, fingerprint, signatures, consent, files]
+        [store.scope["id"], content["id"], version, fingerprint, signatures, consent, files]
     )
     return dict(
-        title=title,
-        body=body.replace("\r\n", "\n"),
+        title=content["title"],
+        body=content["body"].replace("\r\n", "\n"),
         files=files,
         review=proof,
         revision=fingerprint,
         sources=list(signatures),
     )
+
+
+def _review_media(store, db, content, ids):
+    if not ids:
+        return {}, []
+    consent = asset_consent.revisions(db, content, store)
+    if consent is None:
+        raise ValueError(asset_consent.CHANGED)
+    rows = db.execute("""SELECT id, json_extract(data,'$.name'), json_extract(data,'$.file')
+                         FROM objects WHERE kind='asset' AND id=json_extract(data,'$.sha256')
+                         AND id IN (SELECT value FROM json_each(?))""", (json.dumps(ids),))
+    files = {key: {"id": key, "name": name, "file": path} for key, name, path in rows
+             if isinstance(name, str) and isinstance(path, str)}
+    if len(files) != len(ids):
+        raise ValueError(asset_consent.CHANGED)
+    return consent, [files[key] for key in ids]
 
 
 def formats(edition, video):

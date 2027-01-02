@@ -1030,6 +1030,15 @@ codesign --verify --deep --strict "$NEW_APP"
 
 组合演练在初始窗口和首次升级窗口退出前观察账号占用表，持续 2.5 秒无有效占用才关闭。遇到占用时保持真实窗口运行，最多等待 65 秒。超时会停止演练，不改写租约。
 
+## 跨站选题反馈的独立样本与撤回
+
+在项目测试环境运行 `scripts/run_tests.sh tests/plugins/test_operations_site_feedback_basis.py`，再运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/site_feedback_rollback.py`。需有基线提交 `82de8c419a`。四个进程交替加载旧版和当前运营插件，使用同一临时业务、合成的抖音作品和 24 小时读数，禁止联网。
+
+1. 基线按五份独立分发审批保存记录，其中两篇源自同一原稿。选择按点赞数比较。旧版的前三个读数为 0、80、50。
+2. 新版保留用户选择，排除第二次出现的同稿修订，采用 0、50、4。中位数从 50 变为 4，原先的选题依据失效。检查模型输入只有本篇标题、平台类型和方向。
+3. 旧版撤回用户选择。再次升级后须保持撤回，重新选择也不能复用旧的选题依据。
+4. 撤回共享图片后核对失效。所有历史发布记录、最终提交许可和本地扣额数量保持不变。合成读数不能用于评估实际转化或本人采用率。
+
 ## 双站分发超时与接管回退
 
 在项目测试环境运行 `scripts/run_tests.sh tests/plugins/test_operations_distribution_expiry.py`，再运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/distribution_expiry_rollback.py`。需要本地有基线提交 `1b27db4abc`。四个独立进程使用同一份临时业务，使用合成稿件、图片、账号和页面回执，禁止联网。
