@@ -296,7 +296,7 @@ def _business_context(store, db):
             "name": name, "topic_id": scope["id"], "topic": topic}
 
 
-def memory_input(store, day, instruction, data, *, db=None):
+def memory_input(store, day, instruction, data, *, db=None, trial=None):
     import json
     from .operator_memory import retrieve
 
@@ -307,12 +307,12 @@ def memory_input(store, day, instruction, data, *, db=None):
     ):
         return data
     query = instruction + " " + json.dumps(data, ensure_ascii=False)[:3000]
-    memory = retrieve(store, day, query, platform=data.get("platform", ""), db=db)
+    memory = retrieve(store, day, query, platform=data.get("platform", ""), db=db, trial=trial)
     note = getattr(store, "plan_instruction", "")
     from .operator_experiments import lessons
 
     strategy = (
-        lessons(store, day)
+        lessons(store, day, platform=data.get("platform", ""))
         if getattr(store, "plan_task_id", None) and "prior_trials" not in data
         else []
     )

@@ -1,8 +1,10 @@
 """Profile-local inverted index for Chinese bigrams and Latin words. No remote embedding service."""
 
 from contextlib import nullcontext
+from itertools import islice
 import json
 
+from . import account_scope
 from .comparison_scopes import SCHEMA as COMPARISON_SCOPES
 
 SCHEMA = """
@@ -68,7 +70,7 @@ def reindex(db, business):
     db.commit()
 
 
-def candidates(store, day, query, platform, words, *, db=None):
+def candidates(store, day, query, platform, words, *, db=None, review="", manual=False):
     business = store.scope["business_id"]
     task = getattr(store, "plan_task_id", None) or ""
     search = [*sorted(words)[:900], "#preference", "#trial:" + task]
@@ -91,21 +93,25 @@ def candidates(store, day, query, platform, words, *, db=None):
            WHERE business=? AND term IN (SELECT value FROM json_each(?))
              AND experience NOT IN (SELECT experience FROM experience_changes WHERE business=?)
            GROUP BY experience
-           UNION ALL SELECT key,value FROM json_each(?))
-           SELECT data FROM hits JOIN resources ON business_id=? AND kind='experience' AND id=experience
+           UNION ALL SELECT key,value FROM json_each(?)
+           UNION ALL SELECT ?,0 WHERE ?!=''),
+           ranked AS (SELECT experience,max(score) AS score FROM hits GROUP BY experience)
+           SELECT data FROM ranked JOIN resources ON business_id=? AND kind='experience' AND id=experience
            WHERE coalesce(json_extract(data,'$.unverified_metric'),0)=0
            AND (json_extract(data,'$.status')='adopted' OR
                   (json_extract(data,'$.trial_day')=? AND json_extract(data,'$.trial_task_id')=?))
            AND (coalesce(json_extract(data,'$.topic_only'),0)=0 OR json_extract(data,'$.topic_id')=?)
            AND coalesce(json_extract(data,'$.platform'),'') IN ('',?)
            AND coalesce(nullif(json_extract(data,'$.valid_until'),''),?)>=?
-           ORDER BY (json_extract(data,'$.trial_task_id')=?) DESC,
-                    (json_extract(data,'$.category')='长期偏好') DESC,score DESC,created DESC,id LIMIT 48""",
+           ORDER BY (json_extract(data,'$.trial_task_id')=?) DESC,(id=?) DESC,
+                    (json_extract(data,'$.category')='长期偏好') DESC,score DESC,created DESC,id""",
             (
                 business,
                 json.dumps(search),
                 business,
                 json.dumps(pending),
+                review,
+                review,
                 business,
                 day,
                 task,
@@ -114,6 +120,9 @@ def candidates(store, day, query, platform, words, *, db=None):
                 day,
                 day,
                 task,
+                review,
             ),
         )
-        return [json.loads(row[0]) for row in rows]
+        account = "" if manual else account_scope.current(connection, store.scope, platform)
+        eligible = (item for raw, in rows if account_scope.matches(item := json.loads(raw), account))
+        return list(islice(eligible, 48))

@@ -2,6 +2,7 @@
 import json
 
 from . import platform_evidence, trial_periods
+from .learning import account_scope
 from .learning.evidence import provenance
 from .operator_memory import identity
 from .policy import local_day, now_iso, stored_policy
@@ -43,6 +44,8 @@ def _memory(row, day, draft, topic, task):
     if row.get("question") or row.get("platform") not in ("", draft["platform"]):
         return False
     if row.get("topic_only") and row["topic_id"] != topic:
+        return False
+    if not account_scope.matches(row, draft["account"]):
         return False
     if row["status"] != "adopted" and not (task and row.get("trial_task_id") == task
             and row.get("trial_day") == day and row["topic_id"] == topic):

@@ -28,3 +28,22 @@ it('keeps the original platform evidence visible without offering a daily compar
   expect(change).not.toHaveBeenCalled()
   expect(rest).not.toHaveBeenCalled()
 })
+
+it('explains an account change without losing the choice or starting a new trial', () => {
+  const change = vi.fn()
+  const ctx = {} as PluginContext
+
+  const row = {
+    id: 'review', topic_id: 'topic', platform: '论坛', revision: 3, created: '2026-12-10T08:00:00Z',
+    category: '平台特点', statement: '标题先用问题引出复盘', status: 'adopted', assets: [], evidence: []
+  }
+
+  const view = render(<ExperienceEntry change={change} ctx={ctx} row={{ ...row, writing_account: 'unconfirmed' }} />)
+  expect(screen.getByText(/写稿和推荐暂不引用/)).toBeTruthy()
+  expect(screen.queryByText('加入今天的任务')).toBeNull()
+  expect(screen.getByRole('button', { name: '继续观察' })).toBeTruthy()
+  view.rerender(<ExperienceEntry change={change} ctx={ctx} row={{ ...row, writing_account: 'matched' }} />)
+  expect(screen.getByText(/当前账号已匹配/)).toBeTruthy()
+  expect(screen.getByText('加入今天的任务')).toBeTruthy()
+  expect(change).not.toHaveBeenCalled()
+})

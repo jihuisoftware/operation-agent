@@ -121,7 +121,6 @@ def prepare(store, db, day, candidate, expected_policy=None):
         "platform": row["platform"], "task": task, "style": policy["style"],
         "writing_skill": prefs.instructions(skill), "evidence": row["reason"],
         "findings": row.get("findings", [])[:8], "unknowns": row.get("unknowns", []),
-        "prior_conclusion": row.get("conclusion", "") if row.get("metric_ids") else "",
         "audience": row.get("audience"),
         "metric": row.get("metric"), "goal": policy["goal"], "brand": policy["brand"],
     }
@@ -132,7 +131,7 @@ def prepare(store, db, day, candidate, expected_policy=None):
         inputs["prior_trials"] = [trial for _, trial in history]
     # The model gateway recognizes business_experience and will not retrieve
     # a second, potentially different set after we leave this snapshot.
-    inputs = memory_input(store, day, PROMPT, inputs, db=db)
+    inputs = memory_input(store, day, PROMPT, inputs, db=db, trial=row)
     metadata = {
         "writing_skill": {k: v for k, v in skill.items() if k != "examples"},
         "trial_started": row["started"], "platform": row["platform"], "day": day,

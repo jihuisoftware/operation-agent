@@ -2,7 +2,8 @@
 import json
 
 from . import operator_experiments, operator_memory, platform_evidence, platform_summary, source_library
-from .operator_targets import account_identity
+from .learning import account_scope
+from .platform_checks import binding
 from .policy import local_day
 
 
@@ -27,8 +28,7 @@ def _research(store, db, policy, platform, day):
     return [f["text"][:240] for f in findings], (row["id"], candidate.get("revision"), findings, editions)
 
 
-def _trials(store, db, platform, day):
-    account = account_identity(db, store.scope["account"], platform)
+def _trials(store, db, platform, day, account):
     items, refs = [], []
     for revision, trial in operator_experiments.account_trials(db, store.scope, day, platform, account):
         items.append({k: trial[k] for k in ("variable", "metric", "guidance")})
@@ -44,9 +44,12 @@ def capture(store, db, policy, platform):
     choices = operator_memory.retrieve(store, day, query, platform=platform, db=db)
     used = [row for row in choices if not row["stale"]]
     findings, sources = _research(store, db, policy, platform, day)
-    trials, observations = _trials(store, db, platform, day)
+    account = account_scope.current(db, store.scope, platform)
+    trials, observations = _trials(store, db, platform, day, account)
     fields = {"已采用经验": list(dict.fromkeys(row["statement"][:240] for row in used)),
               "平台研究": findings, "已验证试验": trials}
     # Identifiers, readings and source material must stay out of the model input.
     stamp = operator_memory.identity(fields, [(row["id"], row["revision"]) for row in used], sources, observations)
+    if trials or any(account_scope.owner(row) is not None for row in used):
+        stamp = operator_memory.identity(stamp, binding(store, db, platform))
     return fields, stamp

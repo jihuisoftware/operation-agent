@@ -35,6 +35,7 @@ export interface Experience {
   source_type?: string
   daily_comparison?: ComparisonBasis
   unverified_metric?: boolean
+  writing_account?: 'matched' | 'unconfirmed'
   metric_change?: string
   outcome?: string
   stale?: boolean
@@ -148,6 +149,20 @@ function TrialForm({ row, change }: Pick<EntryProps, 'row' | 'change'>) {
   )
 }
 
+function canGuideWriting(row: Experience) {
+  return !row.unverified_metric && row.writing_account !== 'unconfirmed'
+}
+
+function WritingAccount({ row }: Pick<EntryProps, 'row'>) {
+  if (row.unverified_metric || !row.writing_account) {return null}
+
+  if (row.writing_account === 'matched') {
+    return <p className="text-sm text-muted-foreground">写稿时仅适用于原试验账号，当前账号已匹配。</p>
+  }
+
+  return <p className="text-sm" role="status">当前登录身份与原试验账号不一致，或身份尚未确认。保留原决定，写稿和推荐暂不引用。请在「运营平台」核对账号。</p>
+}
+
 function ExperienceSummary({ row }: Pick<EntryProps, 'row'>) {
   return (
     <>
@@ -160,6 +175,7 @@ function ExperienceSummary({ row }: Pick<EntryProps, 'row'>) {
       {row.question && <p>授权问题 · {row.question}</p>}
       {row.question_origin && <p>研究问题 · {row.question_origin}</p>}
       <p>{row.statement}</p>
+      <WritingAccount row={row} />
       {row.daily_comparison && <BasisSummary basis={row.daily_comparison} />}
       {row.unverified_metric && <p className="text-sm" role="status">{row.metric_change || '原指标依据待核对'}。原决定为「{states[row.status] || row.status}」，当前不用于计划。</p>}
       {row.unverified_metric && row.category === '平台特点' && (
@@ -217,7 +233,7 @@ function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
         </p>
       ))}
       {row.outcome && <p>试验归类 · {row.outcome}</p>}
-      {row.guidance && !row.unverified_metric && (
+      {row.guidance && canGuideWriting(row) && (
         <p>
           后续计划 ·{' '}
           {{ prefer: '优先小范围复用', avoid: '避免重复，尝试其他方案', observe: '积累下一期样本' }[row.guidance]}
@@ -326,7 +342,7 @@ export function ExperienceEntry({ ctx, row, change }: EntryProps) {
       </details>
       <fieldset className="flex flex-wrap items-center gap-2" disabled={dirty}>
         {row.category === '内容实验' && row.metric_change && !row.trial_state && row.status !== 'expired' && <DailyComparison change={change} ctx={ctx} row={row} />}
-        {(!row.unverified_metric || row.trial_state) && <TrialForm change={change} row={row} />}
+        {(canGuideWriting(row) || row.trial_state) && <TrialForm change={change} row={row} />}
         {!row.unverified_metric && <><Button onClick={() => void change('adopt')} variant="outline">
           {row.question ? '授权自动答复' : '以后都这样'}
         </Button>

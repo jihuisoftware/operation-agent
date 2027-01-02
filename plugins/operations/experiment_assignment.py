@@ -25,22 +25,26 @@ def _task(db, business, day, epoch):
 
 
 def attach(store, db, day, epoch, *, key=None):
+    from .learning import account_scope
     from .operator_memory import save
 
     business = store.scope["business_id"]
-    experiment = db.execute("""SELECT data FROM directory.resources WHERE business_id=? AND kind='experience'
+    experiments = db.execute("""SELECT data FROM directory.resources WHERE business_id=? AND kind='experience'
         AND json_extract(data,'$.trial_day')=? AND json_extract(data,'$.topic_id')=?
         AND json_extract(data,'$.trial_epoch')=? AND json_extract(data,'$.trial_task_id') IS NULL
         AND json_extract(data,'$.status')='observing' AND json_type(data,'$.experiment')='object'
         AND coalesce(json_extract(data,'$.unverified_metric'),0)=0
-        AND (? IS NULL OR id=?) ORDER BY created,id LIMIT 1""",
-        (business, day, store.scope["id"], epoch, key, key)).fetchone()
-    if not experiment:
+        AND (? IS NULL OR id=?) ORDER BY created,id""",
+        (business, day, store.scope["id"], epoch, key, key))
+    for raw, in experiments:
+        row = json.loads(raw)
+        if account_scope.matches(row, account_scope.current(db, store.scope, row.get("platform"))):
+            break
+    else:
         return
     task = _task(db, business, day, epoch)
     if not task:
         return
-    row = json.loads(experiment[0])
     row.update(trial_task_id=task["id"], revision=row["revision"] + 1)
     save(db, business, "experience", row)
     _reason(store, db, task, row, "trial", "验证运营经验：" + row["statement"])

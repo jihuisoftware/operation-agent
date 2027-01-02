@@ -117,8 +117,9 @@ def trial(store, account):
     item.update(guidance="prefer", observations=rows, last_review=str(day - timedelta(days=1)),
                 experiment=dict(variable="标题", metric="读完比例", direction="higher"))
     with store.workspace.connection() as db:
+        login = json.dumps(dict(state="logged_in", account_id="local"))
         db.execute("INSERT OR REPLACE INTO account_logins VALUES(?,?,?,?)",
-                   (store.scope["account"], SITE, "{}", json.dumps(dict(state="logged_in", account_id="local"))))
+                   (store.scope["account"], SITE, login, login))
         operator_memory.save(db, store.scope["business_id"], "experience", item)
     return item
 

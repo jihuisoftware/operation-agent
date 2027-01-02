@@ -301,15 +301,20 @@ def record_outcome(row, prior, measures, day):
     return []
 
 
-def lessons(store, day):
+def lessons(store, day, *, platform=""):
     """Only apply trial findings to later planning; approvals and durable preferences stay human-owned."""
     if not store.workspace:
         return []
     with store.workspace.connection() as db:
+        if platform:
+            from .learning.account_scope import current
+
+            account = current(db, store.scope, platform)
+            return [trial for _, trial in account_trials(db, store.scope, day, platform, account)]
         return trial_inputs(verified_trials(db, store.scope, day))
 
 
-def verified_trials(db, scope, day):
+def verified_trials(db, scope, day, *, platform="", account=""):
     from itertools import islice
 
     candidates = (
@@ -325,16 +330,19 @@ def verified_trials(db, scope, day):
             (scope["business_id"], scope["id"], day, day, day),
         )
     )
-    return list(islice(filter(verified, candidates), 6))
+    eligible = filter(verified, candidates)
+    if platform:
+        eligible = (row for row in eligible if all(o.get("platform") == platform and o.get("account_id") == account
+                                                  for o in row["observations"][-2:]))
+    return list(islice(eligible, 6))
 
 
 def account_trials(db, scope, day, platform, account):
     """Keep checked revisions local while projecting only the two comparable readings."""
-    if not account:
+    if not platform or not account:
         return []
-    rows = verified_trials(db, scope, day)
-    return [(row["revision"], trial) for row, trial in zip(rows, trial_inputs(rows), strict=True)
-            if all(o.get("platform") == platform and o.get("account_id") == account for o in trial["observations"])]
+    rows = verified_trials(db, scope, day, platform=platform, account=account)
+    return [(row["revision"], trial) for row, trial in zip(rows, trial_inputs(rows), strict=True)]
 
 
 def trial_inputs(rows):

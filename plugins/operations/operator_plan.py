@@ -355,11 +355,13 @@ def snapshot(directory, business, day=None, *, card_only=False, objectives=None)
             for row in records(db, business, "experience")
             if row["status"] != "removed"
         ]
+        from .learning import account_scope
         from .learning.evidence import provenance, conflicts
         from .trial_periods import verified
 
         today = min(operating_days, default=day or now_iso()[:10])
         experiment_assignment.annotate(experiences, tasks, topic_days, catalog["run_epoch"])
+        account_scope.annotate(experiences, db, business)
         disputed = conflicts(experiences, today)
         for row in experiences:
             if row.get("guidance") in ("avoid", "prefer") and not verified(row):
@@ -367,6 +369,8 @@ def snapshot(directory, business, day=None, *, card_only=False, objectives=None)
             row.update(
                 **provenance(row, today), conflicts=disputed.get(row["id"], [])[:4]
             )
+            if row.get("writing_account") == "unconfirmed" and row["source_type"] == "本账号试验":
+                row["source_type"] = "原账号试验"
         candidates = records(db, business, "candidate")
         for candidate in candidates:
             if (

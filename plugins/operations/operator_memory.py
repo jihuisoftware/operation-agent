@@ -92,7 +92,7 @@ def terms(text):
     return words
 
 
-def retrieve(store, day, query, *, platform="", db=None):
+def retrieve(store, day, query, *, platform="", db=None, trial=None):
     if not store.workspace or (store.workspace.blocked(store.scope) if db is None else not active(store, db)):
         return []
     from .learning.index import candidates
@@ -103,7 +103,9 @@ def retrieve(store, day, query, *, platform="", db=None):
         if any(word in query for word in group):
             for word in group:
                 keywords.update(terms(word))
-    rows = candidates(store, day, query, platform, keywords, db=db)
+    review = identity("platform_review", trial["id"], trial["last_review"]) if trial and trial.get("metric_ids") and trial.get("last_review") else ""
+    manual = bool(trial and trial["account"] == "人工发布")
+    rows = candidates(store, day, query, platform, keywords, db=db, review=review, manual=manual)
     from .learning.evidence import conflicts, provenance
 
     disputed = conflicts(rows, day)
@@ -130,6 +132,7 @@ def retrieve(store, day, query, *, platform="", db=None):
         score = len(terms(row["statement"] + " " + row.get("question", "")) & keywords)
         if (
             score
+            or row["id"] == review
             or row["category"] == "长期偏好"
             or (row["category"] == "视觉风格" and "封面" in query)
             or row.get("trial_day") == day
@@ -140,7 +143,7 @@ def retrieve(store, day, query, *, platform="", db=None):
             matches.append(
                 (score * source["weight"] + source["weight"], {**row, **source})
             )
-    matches.sort(key=lambda pair: (pair[1].get("trial_day") != day, -pair[0]))
+    matches.sort(key=lambda pair: (pair[1].get("trial_day") != day, pair[1]["id"] != review, -pair[0]))
     result = []
     for _, row in matches[:5]:
         item = {
@@ -265,6 +268,11 @@ def decide(store, kind, key, body):
             raise ValueError("记录已变化，请刷新")
         if row.get("unverified_metric") and action in ("adopt", "trial"):
             raise ValueError("原指标依据已失效，请先核对新读数")
+        if trial:
+            from .learning import account_scope
+
+            if not account_scope.matches(row, account_scope.current(db, store.scope, row.get("platform"))):
+                raise ValueError("尚未核对原试验账号，请先在运营平台核对登录身份")
         if kind == "candidate":
             from .platform_discovery import transition
 

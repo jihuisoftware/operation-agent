@@ -9,14 +9,17 @@ from .session_authority import revision
 from .web_control import block_reason, scope_account
 
 
+def stable_author(who):
+    return (isinstance(who, str) and not who.startswith("web-") and who != "人工发布"
+            and bool(re.fullmatch(r"[\w.@-]{1,128}", who)))
+
+
 def _login(db, slot, site):
     row = db.execute("""SELECT record FROM directory.account_logins
                         WHERE account_id=? AND platform=?""", (slot, site)).fetchone()
     record = json.loads(row[0]) if row else {}
     who = record.get("account_id", "")
-    if record.get("state") != "logged_in" or not who or who.startswith("web-"):
-        return ""
-    return who if re.fullmatch(r"[\w.@-]{1,128}", who) else ""
+    return who if record.get("state") == "logged_in" and stable_author(who) else ""
 
 
 def binding(store, db, site, payload=None):
