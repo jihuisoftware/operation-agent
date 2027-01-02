@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { BrowserExecution } from './browser-execution'
 import { inspectLoginPage } from './login-page'
-import { siteReplyPage } from './site-delivery'
+import { deliverSiteReply, siteReplyPage } from './site-delivery'
 import { inspectSiteLogin } from './site-login'
+import type { Api, BrowserCommand, Guest } from './types'
 
 const target = {
   url: 'https://reader.example/notifications',
@@ -85,6 +87,44 @@ it('输入触发整行重绘时不会点击新按钮', async () => {
   await expect(step('commit')).rejects.toThrow()
   expect(click).not.toHaveBeenCalled()
 })
+
+it.each(['https://reader.example:443', 'https://www.reader.example', 'https://reader.example:8443'])(
+  '重新添加网站后的只读核对严格匹配来源，不输入不点击 %s', async origin => {
+    document.querySelector('div')!.insertAdjacentHTML('beforeend',
+      '<div data-reply-id="r1" data-author-id="actor"><p data-reply-text>周六十点开放。</p></div>')
+
+    const guest = Object.assign(document.createElement('webview'), {
+      getURL: () => target.url, executeJavaScript: async (code: string) => (0, eval)(code)
+    }) as unknown as Guest
+
+    document.body.append(guest)
+
+    const command: BrowserCommand = {
+      id: 'check', kind: 'message_review', intent: 'site.verify', expires: Date.now() / 1000 + 90,
+      payload: { platform: target.site, origin, account_id: target.account, source: 'site_reply', kind: 'reply',
+        site_delivery: { native: target.native, comment: target.comment }, verify_only: true, proposal: { reply: target.text } }
+    }
+
+    const execution = new BrowserExecution(command, guest)
+    const api = vi.fn(async (_path: string, body?: Record<string, unknown>) => ({ ok: body?.submitting === false }))
+
+    try {
+      const result = deliverSiteReply(execution, api as Api, 'desk', async () => {})
+
+      if (origin === 'https://reader.example:443') {
+        await expect(result).resolves.toMatchObject({ state: 'confirmed', evidence: { reply_id: 'r1' } })
+      } else {
+        await expect(result).rejects.toThrow()
+      }
+
+      expect(api.mock.calls.every(([, body]) => body?.submitting === false)).toBe(true)
+      expect(click).not.toHaveBeenCalled()
+      expect(document.querySelector('textarea')!.value).toBe('')
+    } finally {
+      execution.finish()
+    }
+  }
+)
 
 it('核验只接受原评论下带独立编号且本人同文的回复', async () => {
   const row = document.querySelector('div')!

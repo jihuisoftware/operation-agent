@@ -17,7 +17,7 @@ afterEach(() => {
 })
 
 function renderInbox(start = 'available', readOnly = false, reason = '', canSend = false, sendBlocked = '',
-  quota?: { day: string; used: number; limit: number }) {
+  quota?: { day: string; used: number; limit: number }, previous?: { reference: string; proof: string }) {
   const copy = vi.fn(async () => {})
   vi.stubGlobal('hermesDesktop', { writeClipboard: copy })
   const writes: Record<string, unknown>[] = []
@@ -57,7 +57,7 @@ function renderInbox(start = 'available', readOnly = false, reason = '', canSend
       if (!body) {
         return {
           ...row,
-          site_reply: { state, can_send: canSend, send_blocked: sendBlocked, shared_reply_quota: quota,
+          site_reply: { state, can_send: canSend, send_blocked: sendBlocked, shared_reply_quota: quota, previous_reply: previous,
             text: state === 'available' ? '' : text, review: 'proof-' + state, reason }
         }
       }
@@ -248,6 +248,20 @@ it.each([1, 2])('在复核草稿旁显示共享额度，用满后不提供批准
   fireEvent.change(screen.getByLabelText('回复草稿'), { target: { value: '正在修改' } })
   expect(screen.queryByText(/账号共享回复额度/)).toBeNull()
   expect(writes).toEqual([])
+})
+
+it('重加网站后按原编号只读核对，断线不自动重试或提交当前草稿', async () => {
+  const { writes, disconnect } = renderInbox('reviewed', false, '', true, '', undefined,
+    { reference: '1234567890abcdef', proof: 'original' })
+
+  fireEvent.click(await screen.findByText(question))
+  expect(await screen.findByText(/回复核对编号 1234567890abcdef/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '批准网页回复' })).toBeNull()
+  fireEvent.change(screen.getByLabelText('回复草稿'), { target: { value: '尚未保存的稿件' } })
+  disconnect()
+  await click('只读核对原回复')
+  await screen.findByText('重新读取核对进度')
+  expect(writes).toEqual([{ operation: 'site_recover', revision: '2:', review: 'proof-reviewed', proof: 'original' }])
 })
 
 it('接管期间保留复核草稿并明确提示重新核对，旧批准按钮不可用', async () => {

@@ -1,7 +1,7 @@
 import { receiveBilibili } from './bilibili-notifications'
 import type { BrowserExecution } from './browser-execution'
 import { waitForRead } from './browser-wait'
-import { readSiteLogin } from './site-login'
+import { notificationOrigin, readSiteLogin } from './site-login'
 import type { Api, BrowserCommand, Guest } from './types'
 import { labels, matchIndex, mouse } from './web-automation/engine'
 import { current, inspect } from './web-automation/surface'
@@ -122,7 +122,8 @@ export async function receiveSite(
   sleep: (ms: number) => Promise<unknown>,
   worker: string
 ) {
-  const { site_origin: origin, platform, notification_sources: sources, expected_identity: expected } = command.payload
+  const { platform, notification_sources: sources, expected_identity: expected } = command.payload
+  const origin = notificationOrigin(command.payload.site_origin)
 
   if (!Array.isArray(sources) || !sources.length || sources.some(s => !['reply', 'reaction', 'follow'].includes(s)))
     {throw Error('未授权通知栏目')}

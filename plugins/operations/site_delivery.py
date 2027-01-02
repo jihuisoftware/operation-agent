@@ -93,7 +93,18 @@ def _enqueue(store, db, row, *, review=None, original=None):
     policy, payload = _scope(store, db, row, writing=not verify)
     if original and any(original[k] != payload[k] for k in ("site_delivery", "platform", "account_id", "origin", "target")):
         raise messages.Conflict(STALE)
+    if original and "reply_recovery" in original:
+        payload["reply_recovery"] = original["reply_recovery"]
+    return queue(store, db, row, policy, payload, text, review=review)
+
+
+def queue(store, db, row, policy, payload, text, *, review):
+    verify = review is None
     payload.update(verify_only=verify, previously_verified={}, proposal={"actions": ["reply"], "reply": text})
+    if "reply_recovery" in payload:
+        from .site_reply_recovery import session, verify as verify_source
+        payload["recovery_session"] = session(store, db, payload)
+        verify_source(store, db, payload)
     command = message_review.enqueue(store, db, row, payload, policy, uuid4().hex)
     event = {"event": "site_verify" if verify else "site_send", "command": command}
     if not verify:
@@ -214,6 +225,9 @@ def verify_command(store, db, command, payload):
     _, live = _scope(store, db, row, writing=not payload["verify_only"])
     if any(payload.get(k) != value for k, value in live.items()):
         raise messages.Conflict(STALE)
+    if "reply_recovery" in payload:
+        from .site_reply_recovery import verify
+        verify(store, db, payload)
 
 
 def _confirmed(result, payload):
@@ -264,6 +278,9 @@ def accept(store, db, command, payload, result):
     verified = _confirmed(result, payload) and (armed or payload["verify_only"])
     if verified:
         state, reason = "handled", "已在原评论核实本人回复"
+        if "reply_recovery" in payload:
+            from .site_reply_recovery import settle
+            settle(store, db, payload)
         db.execute("UPDATE directory.inbound_messages SET reply=? WHERE id=?",
                    (payload["proposal"]["reply"], row["id"]))
     elif not armed and not payload["verify_only"] and not result.get("submitted"):

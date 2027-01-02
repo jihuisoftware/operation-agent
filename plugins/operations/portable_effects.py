@@ -77,20 +77,28 @@ def _action_state(db, row):
 
 
 def _notifications(db):
+    from .site_reply_recovery import source_key
+
     # A notification may have multiple independent submissions and no actions row.
     confirmed = set()
+    recovered = set()
     for row in db.execute("""SELECT id,state,payload,result FROM commands
                            WHERE kind='message_review' AND worker IS NOT NULL ORDER BY rowid DESC"""):
         payload = json.loads(row["payload"])
         result = json.loads(row["result"] or "{}")
         evidence = result.get("verified") or {}
+        if payload.get("reply_recovery") and payload["verify_only"]:
+            from .site_delivery import _confirmed
+            if _confirmed(result, payload):
+                recovered.add(payload["reply_recovery"]["source"])
         if isinstance(evidence, dict):
             confirmed.update((payload.get("message_id"), fingerprint(payload, op)) for op, value in evidence.items()
                              if op in OPERATIONS and isinstance(value, str) and value.strip())
         if payload.get("verify_only") is not False:
             continue
         for operation in principals.effects(payload):
-            if (payload.get("message_id"), fingerprint(payload, operation)) in confirmed:
+            if ((payload.get("message_id"), fingerprint(payload, operation)) in confirmed
+                    or (recovered and payload.get("source") == "site_reply" and source_key(row["id"], payload) in recovered)):
                 state = "applied"
             elif row["state"] == "done" and unsent_receipt(result) and not submission_evidence(result):
                 continue

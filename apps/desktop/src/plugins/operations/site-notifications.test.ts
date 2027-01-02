@@ -47,7 +47,8 @@ it('通用通知只提取目标栏目，私信、没有明确编号的动态和�
   expect(siteRows(origin, ['reply']).groups).toEqual({ reply: [expect.objectContaining({ id: 'one' })] })
   expect(() => siteRows('https://other.example', ['reply'])).toThrow()
 })
-it('已登录的自定义网站用本平台窗口完成混合定位并核实通知后才学习', async () => {
+it.each([origin, origin + ':443'])('已登录的自定义网站用本平台窗口完成混合定位并核实通知后才学习 %s', async siteOrigin => {
+  const request = { ...command, payload: { ...command.payload, site_origin: siteOrigin } }
   expect(notificationPage(command)).toBe(site)
 
   const api = vi.fn(async (path: string, body?: Record<string, unknown>) => {
@@ -89,11 +90,11 @@ it('已登录的自定义网站用本平台窗口完成混合定位并核实通�
   }) as unknown as Guest
 
   document.body.append(guest)
-  const execution = new BrowserExecution(command, guest)
-  execution.strategy = strategyFor(command, execution, api as Api, 'desk')
+  const execution = new BrowserExecution(request, guest)
+  execution.strategy = strategyFor(request, execution, api as Api, 'desk')
 
   try {
-    const result = await receiveSite(command, guest, api as Api, execution, async () => {}, 'desk')
+    const result = await receiveSite(request, guest, api as Api, execution, async () => {}, 'desk')
     expect(result.groups.reply).toHaveLength(1)
     expect(api).toHaveBeenCalledWith(
       '/worker/web-observe',

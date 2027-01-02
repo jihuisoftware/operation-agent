@@ -69,6 +69,15 @@ def _handover_interlock(store, db, row, payload, intent):
 
 def _site_scope(store,db,row,payload,intent):
     from ..execution_pause import ExecutionPaused
+    if "reply_recovery" in payload:
+        from .. import site_delivery
+        try:
+            site_delivery.verify_command(store, db, row["id"], payload)
+        except (ExecutionPaused, KeyError, ValueError):
+            # Do not give a stale worker the text of the original approval.
+            _refuse(store, db, row, error=site_delivery.CHECK_EXPIRED, code="SITE_CHECK_EXPIRED")
+            site_delivery.accept(store, db, row, payload, {"error_code": "SITE_CHECK_EXPIRED"})
+            return False
     if intent.name == "site.editor.inspect":
         from ..site_inspection import verify as verify_editor
         try:

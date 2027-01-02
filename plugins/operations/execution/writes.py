@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS write_clients(endpoint TEXT PRIMARY KEY REFERENCES re
 """
 
 TOPIC_SCHEMA = comment_receipts.SCHEMA + """
+CREATE INDEX IF NOT EXISTS site_reply_sources ON commands(
+ json_extract(payload,'$.site_delivery.native'),json_extract(payload,'$.account_id'))
+ WHERE kind='message_review' AND json_extract(payload,'$.source')='site_reply'
+ AND json_extract(payload,'$.verify_only')=0;
 CREATE TABLE IF NOT EXISTS legacy_write_claims(
  command_id TEXT PRIMARY KEY, fence INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0);
 CREATE TRIGGER IF NOT EXISTS legacy_write_remove AFTER DELETE ON commands BEGIN

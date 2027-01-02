@@ -37,6 +37,7 @@ export interface SiteReplyOffer {
   approval_receipt?: string
   send_blocked?: string
   shared_reply_quota?: SharedReplyQuota
+  previous_reply?: { reference: string; proof: string }
   can_report?:boolean
   review?: string
   text?: string
@@ -130,6 +131,8 @@ interface EditorProps {
 
 function ReplyApproval({ offer, busy, comment, save, destination }:
   Pick<EditorProps, 'offer' | 'busy' | 'comment' | 'save' | 'destination'>) {
+  if (offer.previous_reply) {return null}
+
   if (offer.send_blocked) {
     return <p className="text-sm text-muted-foreground" role="status">
       {offer.send_blocked}。请重新打开原通知，核对本人是否已经回复。
@@ -216,7 +219,7 @@ function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
   const { review } = offer
 
   async function save(
-    operation: 'site_send' | 'site_review' | 'site_suggest' | 'site_discard' | AnswerOperation | CheckOperation,
+    operation: 'site_send' | 'site_recover' | 'site_review' | 'site_suggest' | 'site_discard' | AnswerOperation | CheckOperation,
     fields: Record<string, unknown> = {}
   ) {
     if (busy || pending.current) {
@@ -247,7 +250,7 @@ function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
           return
         }
 
-        const check = operation === 'site_send' || operation === 'site_attempt' || operation === 'site_conclude'
+        const check = ['site_send', 'site_attempt', 'site_conclude', 'site_recover'].includes(operation)
         setReloadLabel(check?'重新读取核对进度':'重新查看拟稿')
         setError(check?'登记结果未确认，请重新查看核对进度，勿重复提交。':'拟稿结果未确认，请重新查看原消息。不会自动重试。')
       }
@@ -274,6 +277,23 @@ function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
   }
 
   return { error, setError, saving, save, copy, reloadLabel, approval }
+}
+
+function PreviousReply({ offer, busy, actions }: Pick<Props, 'offer' | 'busy'> & { actions: ReturnType<typeof useActions> }) {
+  const previous = offer.previous_reply
+
+  if (!previous) {return null}
+
+  return (
+    <section aria-label="原回复核对" className="space-y-2 rounded-md border p-3 text-sm">
+      <p>重新添加网站前，这条评论有一条结果未确认的回复。请勿重复发送。</p>
+      <p className="text-muted-foreground">回复核对编号 {previous.reference} · 将比对当时批准的原文，不使用当前草稿，也不占用回复额度。</p>
+      <Button disabled={busy || actions.saving}
+        onClick={() => void actions.save('site_recover', { proof: previous.proof })} size="sm" variant="outline">
+        只读核对原回复
+      </Button>
+    </section>
+  )
 }
 
 function ReplyBody({offer,comment,busy,id,site,actions,destination}: Props & {actions:ReturnType<typeof useActions>}){
@@ -344,6 +364,7 @@ export function SiteReply(props: Props) {
 
   return (
     <section aria-label="网站评论回复草稿" className="space-y-2">
+      <PreviousReply actions={actions} busy={busy} offer={offer} />
       {state === 'question' && <p>回复前请核实 · {offer.text}</p>}
       {offer.reason && <p className="text-sm text-muted-foreground">暂不能拟稿 · {offer.reason}</p>}
       <ReplyBody {...props} actions={actions} />

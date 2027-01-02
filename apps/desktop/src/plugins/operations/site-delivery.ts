@@ -3,7 +3,7 @@ import { navigateGuest } from './browser-navigation'
 import { waitForRead } from './browser-wait'
 import { siteReplyPlatform } from './command-intent'
 import { inspectLoginPage } from './login-page'
-import { inspectSiteLogin, readSiteLogin } from './site-login'
+import { inspectSiteLogin, notificationOrigin, readSiteLogin } from './site-login'
 import type { Api } from './types'
 import { consumeWrite } from './write-session'
 
@@ -272,7 +272,7 @@ async function execute(execution: BrowserExecution, api: Api, worker: string, sl
   const { command, guest } = execution
   const p = command.payload
   const site = replyPlatform(p.platform)
-  const origin = site === 'bilibili' ? 'https://message.bilibili.com' : p.origin
+  const origin = site === 'bilibili' ? 'https://message.bilibili.com' : notificationOrigin(p.origin)
   const fixed = site === 'bilibili' ? origin + '/#/reply' : site === 'weibo' ? 'https://weibo.com/comment/inbox' : ''
 
   const check = async () => {

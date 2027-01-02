@@ -2,6 +2,13 @@ import { inspectLoginPage } from './login-page'
 import type { LoginObservation } from './login-state'
 import type { Guest } from './types'
 
+// Match the browser's default HTTPS port and host casing, keeping www and non-default ports distinct.
+export function notificationOrigin(origin: string) {
+  if (!/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?$/i.test(origin)) {throw Error('无法核实通知页来源')}
+
+  return new URL(origin).origin
+}
+
 // Serialized into the guest. Inspect only visible account controls, never cookies or form values.
 export async function inspectSiteLogin(origin: string, site: string): Promise<LoginObservation> {
   const unknown = { state: 'unknown', account_id: '' } as const

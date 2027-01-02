@@ -15,6 +15,7 @@ OPERATIONS = {
     **site_answers.OPERATIONS,
     **site_reply_checks.OPERATIONS,
     "site_send": {"confirmed"},
+    "site_recover": {"proof"},
     "site_suggest": {"confirmed", "fact"},
     "site_review": {"text"},
     "site_copy": set(),
@@ -198,6 +199,11 @@ def offer(store, db, row):
     if can_send(row, current):
         result.update(_send_offer(store, db, row, current))
     custom = current.book[2].startswith("manual-")
+    if custom:
+        from .site_reply_recovery import offer as recovery_offer
+
+        if prior := recovery_offer(store, db, row, current):
+            result["previous_reply"] = prior
     if current.state == "reviewed" and custom:
         result["can_report"] = True
     if current.state == "checking":
@@ -282,6 +288,9 @@ def handle(store, ident, body):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         review = _expected(store, db, ident, body)
+        if action == "site_recover":
+            from .site_reply_recovery import start
+            return start(store, db, review, body["proof"])
         if action == "site_send":
             from .site_delivery import send
             return send(store, db, review, body)
