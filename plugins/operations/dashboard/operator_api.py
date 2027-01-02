@@ -87,6 +87,12 @@ def experience_history(key: str):
         return learning_history(db, store.scope["business_id"], key)
 
 
+@router.get("/operator/experiences/{key}/trial")
+def trial_work(key: str, revision: int, version: str):
+    from ..trial_work import details
+    return checked(lambda: details(Store(), key, revision, version))
+
+
 @router.get("/operator/experiences/{key}/comparison")
 def compare_experience(key: str, revision: int):
     from ..learning.daily_comparisons import preview

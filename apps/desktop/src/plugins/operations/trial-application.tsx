@@ -1,17 +1,17 @@
 import { Button } from '@hermes/plugin-sdk'
 import { useId, useState } from 'react'
 
-const states = {
+export const applicationStates = {
   pending: '尚未确认',
   applied: '已确认采用',
   skipped: '实际未采用',
   withdrawn: '已撤回确认'
 }
 
-type Choice = Exclude<keyof typeof states, 'pending'>
+type Choice = Exclude<keyof typeof applicationStates, 'pending'>
 
 export interface Application {
-  state: keyof typeof states
+  state: keyof typeof applicationStates
   version: string
   variable: string
   metric: string
@@ -42,7 +42,7 @@ export function TrialApplication({ review, change }: Props) {
   }
 
   return <fieldset className="space-y-2 rounded-md border p-3 text-sm" disabled={busy}>
-    <legend className="px-1 font-medium">试验改动 · {states[review.state]}</legend>
+    <legend className="px-1 font-medium">试验改动 · {applicationStates[review.state]}</legend>
     <p className="break-words">{review.variable}</p>
     <p>观察指标 · {review.metric}</p>
     <p className="text-muted-foreground">请核对上方登记的公开作品。只有确认实际采用的改动才参与效果比较。这里的选择不会发布作品或授权操作。</p>

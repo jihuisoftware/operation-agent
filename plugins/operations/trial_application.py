@@ -42,7 +42,7 @@ def _assigned(db, scope, draft, refs):
         JOIN runs r ON r.day=t.day AND r.stage=t.stage AND r.slot=t.slot
         WHERE e.business_id=? AND e.kind='experience' AND json_extract(e.data,'$.topic_id')=?
           AND t.id=? AND t.stage='trial' AND r.id=? AND r.state='completed' AND t.day=?
-          AND json_extract(e.data,'$.trial_day')=t.day AND json_extract(e.data,'$.trial_epoch')=t.epoch""",
+          AND json_extract(e.data,'$.trial_epoch')=t.epoch""",
         (scope["business_id"], scope["id"], refs["task"], draft["run_id"], draft["day"])).fetchone()
     if not result:
         return
@@ -51,8 +51,14 @@ def _assigned(db, scope, draft, refs):
     if not revision or not row.get("experiment") or row["status"] not in ("observing", "adopted"):
         return
     prior = _original(db, scope, row, revision)
-    fields = ("trial_day", "trial_task_id", "trial_epoch", "experiment", "statement", "platform", "topic_id")
-    if prior.get("revision") == revision and all(prior.get(k) == row.get(k) for k in fields):
+    # A preference decision clears trial_day without changing the publication.
+    # Only the cited version can prove which day the experiment ran.
+    if prior.get("revision") != revision or prior.get("trial_day") != draft["day"]:
+        return
+    if row.get("trial_day") not in (None, draft["day"]):
+        return
+    fields = ("trial_task_id", "trial_epoch", "experiment", "statement", "platform", "topic_id")
+    if all(prior.get(k) == row.get(k) for k in fields):
         return row
 
 

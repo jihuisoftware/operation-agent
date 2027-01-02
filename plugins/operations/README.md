@@ -600,6 +600,8 @@ AI 推荐按编辑器当前选中的写作场景筛选改稿、评分与写法�
 
 [实际采用核对](trial_application.py)将执行任务、写稿时的经验版本、试验内容与公开作品登记关联。普通平台稿件通过现有试稿接口的 `application` 操作记录采用、未采用或撤回。它单独核对版本并保留本机事件，不更新发布回执或新增权限。改判后旧观察归入经验历史，重新确认不自动恢复原结论。没有原始引用、没有确认或登记有争议时，暂不计入试验。测试环境运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/trial_application_rollback.py`。
 
+[试验作品查询](trial_work.py)按经验所属主题、试验任务与运行记录关联普通样稿。计划只带状态和版本，展开详情才读取作品信息及最近 20 条采用记录，不受平台研究最近 30 篇的限制。调整长期偏好后，写稿时的经验版本仍须证明试验日期和任务归属。采用判断继续使用原试稿接口及其登记版本。测试环境运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/trial_work_rollback.py` 验证升级和回退。
+
 [写稿账号核对](learning/account_scope.py)要求当前登录记录与已确认身份一致，按账号筛选指标产生的「平台特点」和「内容实验」，再限制检索条数。平台复盘从运营经验读取，采用后只引用一次，保留版本以便撤回。人工发布的普通试稿不推断作者。切换账号后，等待关联的经验试验会复核账号，已确认安排保持原样。账号相关推荐沿用现有登录版本和业务绑定记录校验，切回原账号仍需重新获取推荐。测试环境运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/account_guidance_rollback.py`。
 
 [单日试验](experiment_assignment.py)在任务登记和人工选择的写事务内核对平台、任务目标、候选平台的试运营状态和登录账号。指定平台的经验先匹配，剩余任务可分给通用经验。旧版关联只提示差异，仍须由用户明确撤回且任务未开始、未改动。[复盘](operator_experiments.py)按执行记录找回样稿，按原作者核对试验组和对照组，人工发布的样稿须有可核对的登记账号。测试环境运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/trial_routing_rollback.py` 验证旧版关联、撤回、重新安排和回退。

@@ -5,6 +5,7 @@ import { AssetImage } from './asset-image'
 import { BasisSummary, type ComparisonBasis, DailyComparison } from './daily-comparison'
 import { DeleteIcon } from './delete-icon'
 import { type SampleRange, TrialTimes } from './metric-samples'
+import { type ChangeApplication, TrialWork, type TrialWorkSummary } from './trial-work'
 
 interface TrialObservation {
   day: string
@@ -57,6 +58,7 @@ export interface Experience {
   conclusion?: string
   assets: string[]
   trial_task_id?: string
+  trial_work?: TrialWorkSummary
   trial_state?: 'waiting' | 'assigned' | 'locked'
   trial_target?: string
   trial_mismatch?: boolean
@@ -80,6 +82,7 @@ export interface Experience {
 
 const states: Record<string, string> = { adopted: '已采用', observing: '观察中', expired: '已失效' }
 interface EntryProps {
+  changeApplication?: ChangeApplication
   ctx: PluginContext
   row: Experience
   change: (action: string, fields?: Record<string, string>) => Promise<void>
@@ -225,6 +228,16 @@ function evidenceLabel(item: Experience['evidence'][number], platform: boolean) 
   return item.title || item.url || (item.name ? item.name + ' ' + item.value : item.id)
 }
 
+function hasPendingWork(row: Experience) {
+  return row.trial_work && row.trial_work.state !== 'applied'
+}
+
+function conclusionLabel(row: Experience, revised?: boolean) {
+  if (hasPendingWork(row)) {return '原复盘（暂不用于改排）'}
+
+  return revised || row.unverified_metric ? '原复盘（指标已更新）' : '本轮复盘'
+}
+
 function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
   const revised = row.observations?.slice(-2).some(sample => sample.superseded)
 
@@ -245,7 +258,7 @@ function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
         </p>
       ))}
       {row.outcome && <p>试验归类 · {row.outcome}</p>}
-      {row.guidance && canGuideWriting(row) && (
+      {row.guidance && canGuideWriting(row) && !hasPendingWork(row) && (
         <p>
           后续计划 ·{' '}
           {{ prefer: '优先小范围复用', avoid: '避免重复，尝试其他方案', observe: '积累下一期样本' }[row.guidance]}
@@ -271,12 +284,12 @@ function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
         </p>
       ))}
       {row.review_on && !row.unverified_metric && <p>复盘日期 {row.review_on}</p>}
-      {row.conclusion && <p>{revised || row.unverified_metric ? '原复盘（指标已更新）' : '本轮复盘'} · {row.conclusion}</p>}
+      {row.conclusion && <p>{conclusionLabel(row, revised)} · {row.conclusion}</p>}
     </details>
   )
 }
 
-export function ExperienceEntry({ ctx, row, change }: EntryProps) {
+export function ExperienceEntry({ ctx, row, change, changeApplication }: EntryProps) {
   const [versions, setVersions] = useState(row.history)
   const [loading, setLoading] = useState(false)
   const [historyError, setHistoryError] = useState('')
@@ -307,6 +320,7 @@ export function ExperienceEntry({ ctx, row, change }: EntryProps) {
   return (
     <article className="space-y-2 border-b py-3" id={'experience-' + row.id}>
       <ExperienceSummary row={row} />
+      <TrialWork change={changeApplication} ctx={ctx} dirty={dirty} key={row.trial_work?.version} row={row} />
       <ExperienceResults ctx={ctx} row={row} />
       <details
         onToggle={event => {

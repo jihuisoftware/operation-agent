@@ -266,6 +266,7 @@ def day_tasks(store, db, date, version, policy, instant, *, historical=False):
 
 
 def snapshot(directory, business, day=None, *, card_only=False, objectives=None):
+    from . import trial_work
     from .platform_evidence import cards
     from datetime import UTC, datetime
     from .operator_results import briefing
@@ -274,6 +275,7 @@ def snapshot(directory, business, day=None, *, card_only=False, objectives=None)
     catalog = directory.catalog()
     instant = datetime.now(UTC)
     topic_days = {}
+    works = {}
     first_topic = None
     followups, planning_limits = [], []
     reviews = PlanReviews(business, catalog["run_epoch"], day, objectives)
@@ -294,6 +296,8 @@ def snapshot(directory, business, day=None, *, card_only=False, objectives=None)
             drafts.extend(trial_drafts(store, day))
         with store.connection() as db:
             db.execute("BEGIN")
+            if not card_only:
+                works.update(trial_work.summaries(store, db))
             if not card_only and business == catalog["current_business_id"]:
                 reviews.collect(store, db, policy, today)
             if not day:
@@ -361,6 +365,7 @@ def snapshot(directory, business, day=None, *, card_only=False, objectives=None)
 
         today = min(operating_days, default=day or now_iso()[:10])
         experiment_assignment.annotate(experiences, tasks, topic_days, catalog["run_epoch"])
+        trial_work.annotate(experiences, works)
         account_scope.annotate(experiences, db, business)
         disputed = conflicts(experiences, today)
         for row in experiences:

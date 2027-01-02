@@ -520,6 +520,7 @@ export function OperatorPage({
               {data.experiences.map(row => (
                 <ExperienceEntry
                   change={(action, fields) => change('experiences', row, action, undefined, fields)}
+                  changeApplication={(work, fields) => change('trials', work, 'application', row.topic_id, fields)}
                   ctx={ctx}
                   key={row.id + ':' + row.revision}
                   row={row}

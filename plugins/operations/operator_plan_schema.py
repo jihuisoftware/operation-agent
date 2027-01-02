@@ -8,6 +8,10 @@ CREATE INDEX IF NOT EXISTS operator_evidence_runs ON events(json_extract(data,'$
  WHERE kind IN ('operator_evidence','content_reused');
 CREATE INDEX IF NOT EXISTS operator_manuscript_runs ON objects(json_extract(data,'$.run_id'))
  WHERE kind='content';
+CREATE INDEX IF NOT EXISTS operator_trial_runs ON objects(json_extract(data,'$.run_id'))
+ WHERE kind='platform_draft';
+CREATE INDEX IF NOT EXISTS trial_application_events ON events(json_extract(data,'$.content_id'),
+ json_extract(data,'$.experience_id'),id) WHERE kind='trial_application';
 CREATE INDEX IF NOT EXISTS public_draft_rows ON objects(kind)
  WHERE kind='content' AND coalesce(json_extract(data,'$.visibility'),'public')='public';
 CREATE INDEX IF NOT EXISTS phone_feedback_by_content ON objects(json_extract(data,'$.content_id'))

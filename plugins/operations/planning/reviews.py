@@ -3,6 +3,8 @@
 import json
 
 SCHEMA = """
+CREATE INDEX IF NOT EXISTS experience_trial_tasks ON resources(
+ business_id,json_extract(data,'$.topic_id'),json_extract(data,'$.trial_task_id')) WHERE kind='experience';
 CREATE INDEX IF NOT EXISTS resource_review_day ON resources(
  business_id,json_extract(data,'$.topic_id'),json_extract(data,'$.review_on'))
  WHERE kind IN ('candidate','experience');
