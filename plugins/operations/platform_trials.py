@@ -4,7 +4,7 @@ from datetime import date
 import json
 from math import isfinite
 
-from . import portable_handoffs, trial_attribution, trial_handoffs, trial_reports, trial_web_check
+from . import portable_handoffs, trial_attribution, trial_basis, trial_handoffs, trial_reports, trial_web_check
 from .business_run import active
 from .metric_basis import duration, publication_key
 from .metric_samples import fields as sample_fields
@@ -17,7 +17,8 @@ def drafts(store, day=None):
     with store.connection() as db:
         db.execute("BEGIN")
         rows = db.execute(
-            """SELECT d.id,d.data,r.data AS receipt,h.data AS handoff,c.data AS candidate FROM objects d
+            """SELECT d.id,d.data,r.data AS receipt,h.data AS handoff,c.data AS candidate,b.data AS basis FROM objects d
+            LEFT JOIN objects b ON b.kind='trial_basis' AND b.id='trial-basis:'||d.id
             LEFT JOIN objects r ON r.kind='platform_receipt' AND r.id='receipt:'||d.id
             LEFT JOIN objects h ON h.kind='trial_handoff' AND h.id='trial-handoff:'||d.id
             LEFT JOIN directory.resources c ON c.business_id=? AND c.kind='candidate'
@@ -27,14 +28,19 @@ def drafts(store, day=None):
             ORDER BY (r.id IS NULL AND coalesce(json_extract(h.data,'$.held'),0)=1) DESC,d.created DESC LIMIT 30""",
             (store.scope["business_id"], day, day),
         ).fetchall()
+        if not rows:
+            return
         pending, flags = {}, {}
         effects = trial_handoffs.snapshot(db)
+        basis = trial_basis.Reader(store, db)
         for raw in rows:
             key, draft = raw["id"], json.loads(raw["data"])
             platform = trial_handoffs.scoped(store, draft, raw["candidate"])
             flags[key] = {}
-            if draft.get("account") == "人工发布" and not trial_handoffs.live(draft, platform):
-                flags[key]["inactive_trial"] = True
+            if not draft.get("content_id") and not draft.get("restored_trial"):
+                flags[key]["basis"] = basis.describe(key, draft, raw["basis"])
+                if not trial_handoffs.live(draft, platform):
+                    flags[key]["inactive_trial"] = True
             if raw["receipt"]:
                 continue
             mark = json.loads(raw["handoff"]) if raw["handoff"] else {}

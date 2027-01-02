@@ -98,17 +98,26 @@ def _filter(row, versions):
     return result
 
 
-def project(db, policy, day, row, *, internal=False):
+def editions(db, policy, day, row, *, internal=False):
     keys = {f["source_id"] for f in row.get("findings", [])}
     keys.update(row.get("summary_source_ids", []))
     keys.update(row.get("question_editions", {}))
     origin = row.get("source_id")
     if not internal and origin:
         keys.add(origin)
-    versions = {k: edition(db, policy, day, k) for k in keys} if db is not None else {}
+    return {k: edition(db, policy, day, k) for k in keys} if db is not None else {}
+
+
+def project(db, policy, day, row, *, internal=False):
+    versions = editions(db, policy, day, row, internal=internal)
+    return project_versions(row, versions, internal=internal)
+
+
+def project_versions(row, versions, *, internal=False):
     result = _filter(row, versions)
     if internal:
         return result
+    origin = row.get("source_id")
     if origin and (not versions.get(origin) or not versions[origin].matches(row.get("discovery_edition"))
                    or (row.get("source_url") and versions[origin].url != row["source_url"][:600])):
         result.update(reason="", source_url="", audience="", discovery_stale=True)

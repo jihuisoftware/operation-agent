@@ -3,9 +3,11 @@ import { useState } from 'react'
 
 import type { TrialWebCheck } from './article-reader'
 import { type MetricSample, SampleFields, SampleTime } from './metric-samples'
+import { basisWarning, type TrialBasis, TrialBasisReview } from './trial-basis'
 import { type DuplicateHandoff, type Handoff, MigratedTrial, OriginalOnly, PendingCopy, TrialReport, WebCheck } from './trial-report'
 
 export interface TrialDraft {
+  basis?: TrialBasis
   id: string
   topic_id: string
   day: string
@@ -49,12 +51,14 @@ function TrialSummary({ row }: Pick<Props, 'row'>) {
   return <>
     <summary className="cursor-pointer">
       {row.day} · {row.platform} · {row.title}
+      {basisWarning(row.basis) && ' · 依据需复核'}
       {row.handoff && ' · 手机交接待核对'}
       {row.duplicate_handoff && ' · 已有同文交接'}
       {row.transfer_block && ' · 已有迁移记录'}
       {row.unverified_handoff && ' · 需核对原稿'}
       {row.after_handoff && ' · 交接后已人工登记'}
     </summary>
+    {row.basis && <TrialBasisReview basis={row.basis} reported={Boolean(row.publication_url)} />}
     <p className="whitespace-pre-wrap">{row.body}</p>
     <p>
       {row.handoff || row.unverified_handoff || row.duplicate_handoff || row.transfer_block ? '请先核对原手机和平台，避免重复发布' :

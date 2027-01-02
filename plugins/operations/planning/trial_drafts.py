@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import json
 
-from .. import execution_pause, platform_evidence, web_control, writing_preferences as prefs
+from .. import execution_pause, platform_evidence, trial_basis, web_control, writing_preferences as prefs
 from ..business_run import active
 from ..operator_memory import identity
 from ..operator_targets import account_identity
@@ -78,6 +78,7 @@ class Trial:
     stamp: str
     inputs: dict
     metadata: dict
+    references: dict
 
     def check(self, store, db):
         row = trials.current(store, db, self.key)
@@ -112,7 +113,8 @@ def prepare(store, db, day, candidate, expected_policy=None):
     if trials.content_reserved(db, day, store.scope["run_epoch"]):
         raise StageSkipped("已有人工安排的写稿任务，保留原任务和写稿额度")
     trials.capacity(db, day, candidate, policy["draft_goal"])
-    row = platform_evidence.project(db, policy, day, candidate)
+    versions = platform_evidence.editions(db, policy, day, candidate)
+    row = platform_evidence.project_versions(candidate, versions)
     task = getattr(store, "plan_instruction", "") or row["trial_task"]
     skill, style = _style(store, db, row["platform"], version, policy, task)
     inputs = {
@@ -135,6 +137,7 @@ def prepare(store, db, day, candidate, expected_policy=None):
         "trial_started": row["started"], "platform": row["platform"], "day": day,
         "account": row["account"], "review_on": row["review_on"], "candidate_id": key,
     }
-    stamp = identity(version, owner, account, row["revision"], style, inputs, metadata, [rev for rev, _ in history],
+    references = trial_basis.capture(candidate, versions, inputs, history, getattr(store, "plan_task_id", None))
+    stamp = identity(version, owner, account, row["revision"], style, inputs, metadata, references,
                      getattr(store, "flow_inputs", None) or None)
-    return Trial(key, day, stamp, inputs, metadata)
+    return Trial(key, day, stamp, inputs, metadata, references)
