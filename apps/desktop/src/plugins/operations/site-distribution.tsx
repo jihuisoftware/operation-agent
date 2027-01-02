@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { AssetImage } from './asset-image'
 import { PlatformAppIcon } from './platform-app-icon'
+import { useApprovalReceipt } from './site-approval-receipt'
 import { type Release, Releases } from './site-release-list'
 
 interface Destination {
@@ -32,7 +33,8 @@ interface Inspection {
   detail: string
 }
 
-interface Catalog {
+export interface DistributionCatalog {
+  approval_protocol?: number
   inspections?: Inspection[]
   review: string
   title: string
@@ -76,7 +78,7 @@ async function loadClip(file: File): Promise<Clip> {
 }
 
 interface FormProps {
-  data: Catalog
+  data: DistributionCatalog
   busy: boolean
   submit: (body: Record<string, unknown>) => Promise<void>
 }
@@ -309,7 +311,7 @@ function Targets({ ctx, data, busy, submit }: FormProps & Pick<Props, 'ctx'>) {
   )
 }
 
-function nextRefresh(data?: Catalog) {
+function nextRefresh(data?: DistributionCatalog) {
   if (!data) {return 0}
 
   if (
@@ -325,20 +327,21 @@ function nextRefresh(data?: Catalog) {
 }
 
 function DistributionDialog({ ctx, identity, close }: Props & { close: () => void }) {
-  const [data, setData] = useState<Catalog>()
+  const [data, setData] = useState<DistributionCatalog>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
   const [form, setForm] = useState(0)
   const pending = useRef(false)
   const path = '/content/' + encodeURIComponent(identity) + '/distribution'
+  const receipt = useApprovalReceipt(ctx, path)
 
   const delay = nextRefresh(data)
   useEffect(() => {
     let live = true
 
     if (!busy && !error) {
-      void ctx.rest<Catalog>(path).then(
+      void ctx.rest<DistributionCatalog>(path).then(
         value => {
           if (live && !pending.current) {
             setData(value)
@@ -373,7 +376,7 @@ function DistributionDialog({ ctx, identity, close }: Props & { close: () => voi
     }
   }, [data, delay, busy, error])
 
-  const submit = async (body: Record<string, unknown>) => {
+  const run = async (request: () => Promise<DistributionCatalog>, reset = true) => {
     if (pending.current) {
       return
     }
@@ -383,10 +386,10 @@ function DistributionDialog({ ctx, identity, close }: Props & { close: () => voi
     setError('')
 
     try {
-      const result = await ctx.rest<Catalog>(path, { method: 'POST', body, timeoutMs: 60000 })
+      const result = await request()
       setData(result)
 
-      if (body.action !== 'inspect') {
+      if (reset) {
         setForm(n => n + 1)
       }
     } catch (reason) {
@@ -398,6 +401,10 @@ function DistributionDialog({ ctx, identity, close }: Props & { close: () => voi
     }
   }
 
+  const submit = (body: Record<string, unknown>) =>
+    run(() => receipt.send(body, data?.approval_protocol), body.action !== 'inspect')
+
+  const recheck = receipt.recheck
   const key = JSON.stringify([data?.review, data?.options, form])
 
   return (
@@ -428,7 +435,16 @@ function DistributionDialog({ ctx, identity, close }: Props & { close: () => voi
           >
             刷新记录
           </Button>
+          {recheck && <Button disabled={busy} onClick={() => void run(recheck)} size="sm" variant="link">
+            只核对本次批准
+          </Button>}
         </div>
+        {!!receipt.matched.length && <p className="text-sm" role="status">
+          已找回本次批准的 {receipt.matched.length} 条本机记录。是否已发布，请查看各站核对状态。
+        </p>}
+        {recheck && !busy && !error && <p className="text-sm" role="status">
+          尚未找回本次批准的回执。请核对原记录，勿重复批准。
+        </p>}
         {error && (
           <p className="break-words text-sm text-destructive" role="alert">
             {error}
@@ -440,9 +456,10 @@ function DistributionDialog({ ctx, identity, close }: Props & { close: () => voi
             <Releases
               busy={busy || !!error}
               items={data.releases}
+              matched={receipt.matched}
               submit={(row, action) => void submit({ action, release: row.id, revision: row.revision })}
             />
-            <Targets busy={busy || !!error} ctx={ctx} data={data} key={key} submit={submit} />
+            <Targets busy={busy || !!error || !!recheck} ctx={ctx} data={data} key={key} submit={submit} />
           </>
         )}
       </DialogContent>

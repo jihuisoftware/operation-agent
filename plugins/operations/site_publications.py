@@ -8,6 +8,7 @@ from uuid import uuid4
 from . import (
     account_calendar,
     phone_control,
+    site_approval_receipts,
     site_manuscript as manuscript,
     site_tracking,
     web_control,
@@ -126,6 +127,7 @@ def catalog(store, identity):
         db.execute("BEGIN")
         version, policy = manuscript.policy_for(store, db)
         view = {
+            "approval_protocol": 1,
             "releases": [_public(row) for row in _entries(db, identity)],
             "options": [],
             "timezone": policy["timezone"],
@@ -340,6 +342,7 @@ def _approve(store, db, identity, body, now, video):
     target = digest(
         ["site_publish", current["title"].strip(), current["body"].strip(), media]
     )
+    releases = []
     for site in selected:
         row = {
             **options[site],
@@ -365,6 +368,8 @@ def _approve(store, db, identity, body, now, video):
         else:
             _duplicate(store, db, {**row, "platform": site})
             save(db, row)
+        releases.append(row["id"])
+    return releases
 
 
 def _cancel(db, row):
@@ -423,7 +428,9 @@ def change(store, identity, body):
         db.execute("BEGIN IMMEDIATE")
         manuscript.policy_for(store, db)
         if action == "approve":
-            _approve(store, db, identity, body, now, video)
+            fields = site_approval_receipts.prepare(db, body, video)
+            releases = _approve(store, db, identity, body, now, video)
+            site_approval_receipts.record(store, db, identity, fields, releases)
         elif action == "inspect":
             from .site_inspection import enqueue
 

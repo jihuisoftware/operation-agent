@@ -1,6 +1,7 @@
 import { Button, formatTimestamp } from '@hermes/plugin-sdk'
 
 export interface Release {
+  site?: string
   content_id: string
   reconcile_at?: string
   id: string
@@ -38,13 +39,14 @@ const metrics: Record<string, string> = {
 }
 
 interface Props {
+  matched?: string[]
   items: Release[]
   busy: boolean
   readOnly?: boolean
   submit: (row: Release, action: string) => void
 }
 
-export function Releases({ items, busy, readOnly, submit }: Props) {
+export function Releases({ items, busy, readOnly, submit, matched }: Props) {
   return (
     <section aria-label="分发记录" className="space-y-3">
       {items.map(row => {
@@ -59,6 +61,7 @@ export function Releases({ items, busy, readOnly, submit }: Props) {
                 {row.name} · {row.account_id}
               </span>
               <span className="text-sm">{states[row.state]}</span>
+              {matched?.includes(row.id) && <span className="text-xs font-medium text-primary">本次批准</span>}
               {!readOnly && (unclaimed || ['scheduled', 'queued', 'running'].includes(row.state)) && (
                 <Button disabled={busy} onClick={() => act('cancel')} size="sm" variant="outline">
                   {unclaimed ? '结束未领取任务' : '取消分发'}

@@ -65,6 +65,8 @@
 
 [跨平台分发](site_publications.py)按主题显式开启 `web_distribution`，通过 `/content/{identity}/distribution` 读取稿件预览和目标账号，逐稿批准所选目标。每个站点有独立记录和计划版本，旧窗口不能重放已取消的审批。调用已有调度和账号占用机制，共用发布额度。仅协商 `site_publish_protocol=1` 且支持写入许可的客户端可领取。上传与提交各用一次性许可，提交结果不明时只允许核对。视频原件暂存主题库，最后一项关联发布终止后删除暂存数据。迁移携带防重记录，不携带原视频或可执行授权。
 
+[批准回执](site_approval_receipts.py)与所选站点的分发记录一起提交。分发预览返回 `approval_protocol=1` 时，桌面为这次批准添加独立的 `approval_id`。断线时只向本地 `/content/{identity}/distribution/approval-status` 提交核对字段，包含原稿版本、目标绑定、排期、核对与采样选项、视频摘要，不重复上传视频或发送批准。回执按业务、主题、账号位置和运行轮次核对，返回匹配的分发编号，不修改站点状态。只在当前窗口保留待核对请求。旧客户端可继续使用原分发接口。测试环境运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/distribution_approval_rollback.py`。
+
 [回执](site_publication_receipts.py)要求明确的公开地址、账号、文字、作品编号和媒体指纹。媒体核验支持页面提供的摘要和同源 Blob 字节。可单独启用[定时采样](site_tracking.py)，在首次核实发布后 1 和 24 小时回读原页面，超出对应窗口半小时不记作该时长样本。未核实读数不进入经营比较。
 
 分发结果通过[运营提醒](operator_notices.py)投递，以命令编号去重，`destination=distribution` 打开原主题的分发进度。投递和签收沿用业务轮次与执行窗口校验。发布审核通知 `publication_notices` 只接收带 `action_id` 的记录。旧数据库或缓存中缺少动作编号的分发记录不能阻断同轮已领取的任务。

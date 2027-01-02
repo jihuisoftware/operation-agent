@@ -138,6 +138,12 @@ def distribute(identity: str, body: dict):
     return checked_resource(lambda: change(Store(), identity, body))
 
 
+@router.post('/{identity}/distribution/approval-status')
+def approval_status(identity: str, body: dict):
+    from ..site_approval_receipts import status
+    return checked_resource(lambda: status(Store(), identity, body))
+
+
 @router.get('/distribution')
 def distributions(status: str = "all", site: str = "", page: int = 1):
     from ..site_history import listing
