@@ -73,6 +73,12 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-sch
 
 ## 搜索结果与公开正文
 
+### 正文示范确认前复核
+
+在项目测试环境运行 `scripts/run_tests.sh tests/plugins/test_operations_article_recheck.py`，再执行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/article_layout_rollback.py`。保留本地基线 `2e4f7f4cb2`。八个进程交替加载原版和当前插件，共用临时业务。基线先验证一套正文规则，再由新版尝试替换。旧插件不得采纳第一份候选、完成新版复核或使用复核后的短时凭据。回到新版确认时，新规则仍须再试两篇，原版保留在历史中。复核和确认沿用真实五秒期限，超时不能算通过。
+
+另用下方的 `article-receipt.mjs` 在拦截的 Chrome 页面完成演练。首次识别后保持当前网址，分别替换文章容器、插入密码输入框，检查两次均未保存。移除敏感控件后重新示范，确认一次，新版试跑次数从零开始。
+
 ### 正文保存断线后的只读核对
 
 在项目测试环境运行 `scripts/run_tests.sh tests/plugins/test_operations_article_receipt.py`，再执行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/article_receipt_rollback.py`。保留基线 `8630afc7ef`。六个进程交替加载旧版和当前插件，使用临时业务与合成公开文章，禁止联网。

@@ -5,6 +5,7 @@ import { attributionWarning, bylineText } from './article-byline'
 import { type ArticleApi, type ArticleMode, articlePath, type ArticleResponse, type Candidate, inspectArticle, type Preview, saveArticle, type SearchResults, supportedArticle } from './article-reader'
 import { ArticleResults } from './article-results'
 import { routeOfArticle } from './article-route'
+import { adoptLayout, inspectLayout } from './article-teaching'
 import { ArticleVersions, layouts } from './article-versions'
 import { observationText } from './draft-observation'
 import type { LessonPage } from './search-lesson-reader'
@@ -91,13 +92,17 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
     void task(async page => {
       setCandidate(undefined)
       setPreview(undefined)
-      const result = await inspectArticle(page, recent, mode, current, api)
+
+      const result = mode === 'teach'
+        ? await inspectLayout(page, recent, current, api)
+        : await inspectArticle(page, recent, mode, current, api)
+
       page.assertCurrent()
       setCandidate(result.candidate)
       setPreview(result.preview)
       setDraftAvailable(result.result.draft_available === true)
       setComparable(result.result.trial_available === true ? result.result.byline_available === true ? 'byline' : 'text' : undefined)
-      update(result.result, result.result.article?.blocked ? '停止读取，请重新示范正文。' : '')
+      update(result.result, !result.candidate && result.result.article?.blocked ? '停止读取，请重新示范正文。' : '')
     })
   }
 
@@ -120,14 +125,8 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
         return
       }
 
-      check()
-
-      const result = await api('article_adopt', {
-        revision: current.revision, search: recent.search, ...item
-      })
-
-      check()
       clear()
+      const result = await adoptLayout(page, recent, current, api, item, check)
       update(result, '已确认正文步骤。请再打开两篇不同的文章，分别试跑。')
     })
   }
@@ -194,7 +193,8 @@ export function ArticleLessonPanel({ busy, current, recent, api, guest, task, to
         </div>
         {candidate && (
           <div className="space-y-1">
-            <p>识别到 {layouts[candidate.layout]}，路径 /{routeOfArticle(candidate.path)}/作品编号。确认后要用另外两篇文章验证。</p>
+            <p>识别到 {layouts[candidate.layout]}，路径 /{routeOfArticle(candidate.path)}/作品编号。</p>
+            <p>确认时会再检查一次当前页的版式，不读取标题和正文。版式变化时保留原规则。保存后仍需用另外两篇文章试跑。</p>
             <Button disabled={busy} onClick={() => accept(candidate)} size="sm">确认正文步骤</Button>
             <Button disabled={busy} onClick={() => setCandidate(undefined)} size="sm" variant="ghost">放弃</Button>
           </div>

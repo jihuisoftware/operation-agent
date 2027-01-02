@@ -8,7 +8,7 @@ import { lessonService } from './search-service.mjs'
 
 const bundle = await build({
   stdin: {
-    contents: "export * from './search-lesson-reader'; export * from './article-reader'",
+    contents: "export * from './search-lesson-reader'; export * from './article-reader'; export * from './article-teaching'",
     resolveDir: fileURLToPath(new URL('../../apps/desktop/src/plugins/operations/', import.meta.url))
   },
   bundle: true, write: false, minify: true, format: 'esm', target: 'chrome120'
@@ -17,6 +17,49 @@ const reader = await import('data:text/javascript;base64,' + Buffer.from(bundle.
 const origin = 'https://receipt.example'
 const paths = ['demo', 'first', 'second', 'public']
 const text = '这篇合成文章只在临时业务中使用。记录冲泡时的水温、时间和茶汤颜色。'
+
+async function confirmLayout(page, session, recent, api) {
+  const current = await api('status')
+  const check = () => assert.equal(reader.articlePath(session, recent), '/post/demo')
+  const calls = []
+  const inspect = async (name, fields) => {
+    calls.push(name)
+    assert.ok(!('title' in fields) && !('text' in fields))
+    if (name === 'article_finish') assert.equal(fields.digest, '')
+    return api(name, fields)
+  }
+  const propose = async () => (await reader.inspectLayout(session, recent, current, inspect)).candidate
+  const confirm = candidate => reader.adoptLayout(session, recent, current, inspect, candidate, check)
+  const original = await propose()
+  await page.evaluate(() => {
+    const article = document.querySelector('main > article')
+    article.replaceWith(...article.childNodes)
+  })
+  await assert.rejects(confirm(original), /版式/)
+  assert.equal((await api('status')).revision, current.revision)
+  assert.ok(!calls.includes('article_adopt'))
+  await page.evaluate(() => {
+    const main = document.querySelector('main')
+    const article = document.createElement('article')
+    article.append(...main.childNodes)
+    main.append(article)
+  })
+  const next = await propose()
+  await page.evaluate(() => {
+    const input = document.createElement('input')
+    input.type = 'password'
+    document.querySelector('main').append(input)
+  })
+  await assert.rejects(confirm(next), /敏感|安全/)
+  assert.equal((await api('status')).revision, current.revision)
+  assert.ok(!calls.includes('article_adopt'))
+  await page.evaluate(() => document.querySelector('input').remove())
+  const saved = await confirm(await propose())
+  assert.equal(saved.article.passes, 0)
+  assert.equal(calls.filter(name => name === 'article_adopt').length, 1)
+  assert.equal(calls.filter(name => name === 'article_recheck').length, 3)
+  console.log('同址改版与敏感表单均停止，重新示范后仅确认一次，试跑次数仍为零。')
+}
 
 async function exercise(page) {
   let reads = 0
@@ -57,8 +100,14 @@ async function exercise(page) {
     for (const id of paths) {
       await page.getByRole('link', { name: id, exact: true }).click()
       const mode = id === 'demo' ? 'teach' : id === 'public' ? 'read' : 'trial'
+      if (mode === 'teach') {
+        const before = visits
+        await confirmLayout(page, session, recent, api)
+        assert.equal(visits, before)
+        await page.goBack()
+        continue
+      }
       const sample = await reader.inspectArticle(session, recent, mode, await api('status'), api)
-      if (mode === 'teach') await api('article_adopt', { search: recent.search, ...sample.candidate })
       if (mode !== 'read') {
         await page.goBack()
         continue

@@ -19,6 +19,8 @@ FIELDS = {
     **search_reading.FIELDS,
     **article_navigation.FIELDS,
     "article_begin": {"revision", "search", "mode", "path"},
+    "article_propose": {"revision", "search", "path"},
+    "article_recheck": {"revision", "search", "path", "layout", "candidate"},
     "article_observe": {"revision", "search", "path", "attempt"},
     "article_finish": {"revision", "search", "attempt", "layout", "digest"},
     "article_adopt": {"revision", "search", "path", "layout", "candidate"},
@@ -79,6 +81,7 @@ def view(lesson):
     protocol = LAYOUT_PROTOCOLS.get(article["rule"]["layout"], 0) if article.get("rule") else 1
     return {"article": {"protocol": protocol, "layouts": LAYOUTS, "wait_for_body": True,
                         "supports_history": True, "supports_open": True, "supports_save_receipt": True,
+                        "supports_layout_recheck": True,
                         **{key: article[key] for key in (
         "rule", "version", "passes", "blocked", "previous", "restored_from", "verified_at") if key in article}}}
 
@@ -97,7 +100,7 @@ def _target(lesson, recent, path):
     return route, digest
 
 
-def _begin(store, db, lesson, body, window, recent, preview=None):
+def _begin(store, db, lesson, body, window, recent, preview=None, *, proposal=None):
     from .recycle_materials import blocked
     from .manual_platforms import learning_origin
 
@@ -115,8 +118,8 @@ def _begin(store, db, lesson, body, window, recent, preview=None):
     if blocked(db, url):
         raise ValueError("该链接已设置为不再采集")
     expires = min(time.time() + 5, recent["expires"])
-    if preview:
-        expires = min(expires, preview["expires"])
+    if previous := preview or proposal:
+        expires = min(expires, previous["expires"])
     attempt = claim_step(store, db, lesson, body, recent, expires)
     lesson["pending"] = {"id": attempt, "window": window, "session": body["session"], "detail": mode,
                          "route": route, "item": item, "path_hash": _hash(lesson, body["path"]), "next": "article"}
@@ -130,6 +133,19 @@ def _begin(store, db, lesson, body, window, recent, preview=None):
         lesson["pending"].update(next="article_observe", expires=expires, client_attempt=ticket)
         permit.update(phase="ready", attempt=ticket)
         permit.pop("challenge", None)
+    return permit, False
+
+
+def _layout_step(store, db, lesson, body, window, recent):
+    proposal = None
+    if body["action"] == "article_recheck":
+        proposal = _decision(lesson, recent, body, "proposal")
+        if proposal["layout"] != body["layout"]:
+            raise ValueError(STALE)
+    permit, _ = _begin(store, db, lesson, dict(body, mode="teach", guard_version=1),
+                       window, recent, proposal=proposal)
+    # An older reader must not finish an in-flight check as an ordinary demonstration.
+    lesson["pending"].update(next="layout_observe", expected_layout=proposal["layout"] if proposal else "")
     return permit, False
 
 
@@ -162,6 +178,8 @@ def _bind_trial(db, url, pending, permit, preview):
 
 def _pending(store, db, lesson, body, window, step):
     pending = lesson.get("pending", {})
+    if "expected_layout" in pending:
+        step = "layout_observe" if step == "article_observe" else "layout_finish"
     if (not pending.get("detail") or pending.get("next") != step or client_attempt(pending) != body["attempt"]
             or pending["window"] != window or pending["session"] != body["session"]
             or not quality.owns(quality.live_lease(store, db), store.scope["id"], pending)):
@@ -180,7 +198,7 @@ def _observe(store, db, lesson, body, window, recent, origin):
     if (pending["path_hash"] != _hash(lesson, body["path"]) or pending["expires"] <= time.time()
             or blocked(db, url) or mode in ("read", "byline") and binding(db, url) != pending.get("trial")):
         raise ValueError(STALE)
-    pending["next"] = "article"
+    pending["next"] = "layout_finish" if "expected_layout" in pending else "article"
     grant = dict(attempt=client_attempt(pending), mode=mode, phase="observe", expires=pending["expires"])
     if mode == "draft":
         _, _, grant["draft_principal"] = web_draft_checks.validate(store, db, body, origin, pending)
@@ -229,11 +247,19 @@ def _finish(store, db, lesson, body, window, recent, origin):
             del article["examples"]
             article["verified_at"] = now_iso()
         return {}, True
+    if pending.get("expected_layout") and layout != pending["expected_layout"]:
+        return {"layout_changed": True}, False
     if layout == "changed":
         raise ValueError("未识别到唯一的公开正文")
     token = uuid.uuid4().hex
     decision = {"expires": time.time() + 90, "path_hash": pending["path_hash"], "mode": mode,
                 "layout": layout, "token": _hash(lesson, token)}
+    if "expected_layout" in pending:
+        if pending["expected_layout"]:
+            decision["mode"] = "checked"
+            decision["expires"] = pending["expires"]
+        else:
+            decision["mode"] = "proposal"
     if mode == "read":
         if not isinstance(body["digest"], str) or not re.fullmatch("[a-f0-9]{64}", body["digest"]):
             raise ValueError("正文预览摘要无效")
@@ -268,15 +294,24 @@ def _replace(lesson, rule, examples):
     lesson["article"] = current
 
 
-def _confirm(store, db, lesson, body, origin, recent, window):
-    route, item = _target(lesson, recent, body["path"])
-    reading = body["action"] in ("article_save", "article_compare", "article_byline_begin", "article_draft_begin")
-    token = body["preview" if reading else "candidate"]
+def _decision(lesson, recent, body, *modes):
+    token = body["preview" if "read" in modes else "candidate"]
     decision = recent.pop("decision", {})
-    if (decision.get("mode") != ("read" if reading else "teach") or decision["expires"] <= time.time()
+    if (decision.get("mode") not in modes or decision["expires"] <= time.time()
             or decision["path_hash"] != _hash(lesson, body["path"]) or not isinstance(token, str)
             or _hash(lesson, token) != decision["token"]):
         raise ValueError(STALE)
+    return decision
+
+
+def _confirm(store, db, lesson, body, origin, recent, window):
+    from .recycle_materials import blocked
+
+    route, item = _target(lesson, recent, body["path"])
+    if blocked(db, origin + body["path"]):
+        raise ValueError("该链接已设置为不再采集")
+    modes = ("teach", "checked") if body["action"] == "article_adopt" else ("read",)
+    decision = _decision(lesson, recent, body, *modes)
     if body["action"] in ("article_byline_begin", "article_draft_begin"):
         return _begin(store, db, lesson, body, window, recent, decision)
     if body["action"] == "article_compare":
@@ -350,6 +385,8 @@ def handle(store, db, lesson, body, window, session, origin):
         raise ValueError(STALE)
     if action == "article_begin":
         return _begin(store, db, lesson, body, window, recent)
+    if action in ("article_propose", "article_recheck"):
+        return _layout_step(store, db, lesson, body, window, recent)
     if action == "article_receipt":
         decision = recent.get("decision", {})
         if (decision.get("mode") != "saved" or decision["expires"] <= time.time()

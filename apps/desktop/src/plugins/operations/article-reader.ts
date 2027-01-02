@@ -42,6 +42,7 @@ export interface ArticleLesson {
   supports_history?: boolean
   supports_open?: boolean
   supports_save_receipt?: boolean
+  supports_layout_recheck?: boolean
   restored_from?: number
   verified_at?: string
   wait_for_body?: boolean
