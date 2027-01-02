@@ -44,7 +44,37 @@ def observations(current, report, *, ordinary=False):
     from .writing_outcomes import active
 
     rows = active(report, current["values"].get("scene", writing_style.AUTO))
-    return [item for item in rows if item["signal"] and (not ordinary or item.get("kind") == "edit")][:8]
+    return [item for item in rows if item["signal"] and (not ordinary or item.get("kind") == "edit")]
+
+
+def _vote_key(rows, part, changes, *, legacy=False):
+    votes = []
+    for row in rows:
+        key = row["key"] if legacy else row.get("vote_key", row["key"])
+        signal = writing_edits.features(row, part) if row.get("kind") == "edit" else row["signal"]
+        votes.append(identity(key, signal))
+    return identity(sorted(votes), changes)
+
+
+def _dismissed(ignored, key, previous, part, changes):
+    if not ignored:
+        return False
+    if key in ignored:
+        return True
+    # Older clients selected eight records first and counted every copy.
+    # Only carry the decision forward when collapsing copies leaves exactly
+    # today's evidence. A newly eligible work can change the recommendation.
+    former = [row for row in previous if row.get("kind") != "edit" or writing_edits.allows(row, part)]
+    distinct = {row.get("vote_key", row["key"]): row for row in reversed(former)}
+    if _vote_key(distinct.values(), part, changes) != key:
+        return False
+
+    ids = [identity(row["key"], row["signal"]) for row in previous]
+    legacy = [row.get("history_id", token) for row, token in zip(previous, ids, strict=True)]
+    if any("history_id" not in row for row in previous):
+        legacy.sort()
+    return bool({_vote_key(former, part, changes, legacy=True),
+                 identity(sorted(ids), changes), identity(legacy, changes)}.intersection(ignored))
 
 
 def suggestions(current, report):
@@ -54,24 +84,19 @@ def suggestions(current, report):
     ideas = []
     values = current['values']
 
-    ids = [identity(row["key"], row["signal"]) for row in samples]
-    # Preserve dismissals recorded before ordinary edits were grouped by work.
-    legacy = [row.get("history_id", token) for row, token in zip(samples, ids, strict=True)]
-    if any("history_id" not in row for row in samples):
-        legacy.sort()
+    previous = samples[:writing_edits.WINDOW]
 
     def propose(match, label, changes):
         part = "title" if "headline" in changes else "body"
-        eligible = [row for row in samples if row.get("kind") != "edit" or writing_edits.allows(row, part)]
+        eligible = [row for row in samples if row.get("kind") != "edit"
+                    or row["sampling"].get(part) == "counted"][:writing_edits.WINDOW]
         total = len(eligible)
         supporting = [row for row in eligible if match(row["signal"])]
         count = len(supporting)
         if count < 3 or count * 3 < total * 2 or all(values[k] == v for k, v in changes.items()):
             return
-        votes = [identity(row["key"], writing_edits.features(row, part) if row.get("kind") == "edit" else row["signal"])
-                 for row in eligible]
-        key = identity(sorted(votes), changes)
-        if not {key, identity(sorted(ids), changes), identity(legacy, changes)}.intersection(current['ignored']):
+        key = _vote_key(eligible, part, changes)
+        if not _dismissed(current["ignored"], key, previous, part, changes):
             scope = f"改过{writing_edits.PARTS[part]}的稿件" if all(r.get("kind") == "edit" for r in eligible) else "改稿"
             ideas.append({'id': key, 'evidence': f'最近 {total} 篇{scope}中，{count} 篇{label}', 'changes': changes,
                           'sources': [row['title'] for row in supporting if row.get('title')]})
@@ -96,7 +121,7 @@ def context(current, rows, report):
     from .writing_outcomes import prompts
 
     # Card edits travel in the one per-work record alongside approval and verified feedback.
-    edits = [writing_edits.features(item) for item in observations(current, report, ordinary=True)]
+    edits = writing_edits.model_samples(observations(current, report, ordinary=True))
     rows = writing_samples.usable(rows)
     scene = current['values']['scene']
     scores = article_scores.evidence(current, rows, scene)

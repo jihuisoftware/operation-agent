@@ -2,10 +2,14 @@ import { Badge, Button, Select, SelectContent, SelectItem, SelectTrigger, Select
 
 const choices = { all: '全部参考', title: '只参考标题', body: '只参考正文', none: '暂停整篇' }
 
+type Part = 'title' | 'body'
+type Sampling = Partial<Record<Part, 'counted' | 'duplicate' | 'older'>>
+
 interface Work {
   kind?: 'edit'
   focus?: keyof typeof choices
   changes?: string[]
+  sampling?: Sampling
   before?: number
   after?: number
   key: string
@@ -70,6 +74,30 @@ function Reference({ item, disabled, select, focus }: Omit<Props, 'report'> & { 
   </div>
 }
 
+function SamplingSummary({ items }: Pick<OutcomeReport, 'items'>) {
+  if (!items.some(item => item.sampling)) {return null}
+
+  const count = (part: Part) => items.filter(item => item.sampling?.[part] === 'counted').length
+
+  return <div className="space-y-1 text-xs leading-5">
+    <p className="font-medium">普通改稿统计 · 标题 {count('title')} 篇 · 正文 {count('body')} 篇</p>
+    <p className="text-muted-foreground">每项取最近 8 篇符合条件的稿件。同场景里，改前和改后的标题、正文都相同时，每项只计一次。每份记录可单独暂停。</p>
+  </div>
+}
+
+const samplingLabels = { counted: '已计入', duplicate: '改动重复，未另计', older: '不在最近 8 篇内' }
+
+function SampleStatus({ sampling }: Pick<Work, 'sampling'>) {
+  if (!sampling) {return null}
+
+  const parts = [
+    sampling.title && '标题' + samplingLabels[sampling.title],
+    sampling.body && '正文' + samplingLabels[sampling.body]
+  ].filter(Boolean)
+
+  return parts.length ? <p className="text-xs text-muted-foreground">{parts.join(' · ')}</p> : null
+}
+
 export function WritingOutcomes({ report, disabled, select, focus }: Props) {
   const { items, declined } = report
   const included = items.filter(item => item.included)
@@ -77,7 +105,8 @@ export function WritingOutcomes({ report, disabled, select, focus }: Props) {
   if (!items.length && !declined) { return null }
 
   return <details className="space-y-3 text-sm">
-    <summary className="cursor-pointer font-medium">{report.edits_only ? '改稿记录' : '改稿与采用记录'} · {included.length} 篇可参考</summary>
+    <summary className="cursor-pointer font-medium">{report.edits_only ? '改稿记录' : '改稿与采用记录'} · {included.length} {items.some(item => item.sampling) ? '份允许参考' : '篇可参考'}</summary>
+    <SamplingSummary items={items} />
     <p className="text-xs leading-5 text-muted-foreground">
       同一作品只比较成稿和当前版本，改回原文后不再统计这次修改。普通稿件只参考文字改动，不能据此推断审核、发布或效果。
     </p>
@@ -98,6 +127,7 @@ export function WritingOutcomes({ report, disabled, select, focus }: Props) {
           ) : !item.verified && !item.adopted && <Badge variant="muted">尚未采用</Badge>}
           {!item.included && <Badge variant="muted">已暂停</Badge>}
         </div>
+        <SampleStatus sampling={item.sampling} />
         {!!item.changes?.length && <p className="text-xs">可参考的变化 · {item.changes.join('、')}</p>}
         {item.direction && <p className="text-xs">本人选题反馈 · {item.direction}</p>}
         <Reference disabled={disabled} focus={focus} item={item} select={select} />

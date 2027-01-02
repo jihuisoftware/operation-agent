@@ -110,7 +110,7 @@ def _cards(store, db, current, policy, platform):
 
 
 def collect(store, db, current, policy, platform):
-    from .writing_edits import samples
+    from .writing_edits import sample_parts, samples
 
     if getattr(store, "debug_id", None):
         return None
@@ -120,6 +120,7 @@ def collect(store, db, current, policy, platform):
     edits = [item for item in samples(store, db, current, policy, platform) if item["key"] not in seen]
     if not edits:
         return cards
+    sample_parts(edits)
     stamp = identity("writing-edits", (cards or {}).get("stamp"), edits, current.get("outcome_revision", 0))
     return dict(items=[*items, *edits], declined=(cards or {}).get("declined", 0), stamp=stamp, edits_only=not cards)
 
@@ -131,7 +132,8 @@ def display(report):
         return {}
     rows = []
     for item in report["items"]:
-        row = {k: v for k, v in item.items() if k not in ("signal", "edition", "feedback_revision", "history_id")}
+        row = {k: v for k, v in item.items()
+               if k not in ("signal", "edition", "feedback_revision", "history_id", "copy_id", "vote_key")}
         if item.get("kind") == "edit" and item["included"]:
             row["changes"] = describe(item)
         rows.append(row)

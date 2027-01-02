@@ -1,5 +1,6 @@
 """Net edits of ordinary manuscripts, never the individual saves as separate votes."""
 import json
+import unicodedata
 
 from . import asset_consent, content_release, publication_sources
 from .operator_memory import identity
@@ -7,6 +8,7 @@ from .revision_lineage import CURRENT
 from .writing_style import AUTO
 
 PARTS = {"title": "标题", "body": "正文"}
+WINDOW = 8
 CHANGES = {
     "question_title_added": "标题改为问句",
     "removed_intro": "删去开场套话",
@@ -44,8 +46,54 @@ def features(item, part=None):
     return result
 
 
+def _copy_id(scene, original, work):
+    # Keep paragraph boundaries and internal spaces: these can be the edit.
+    return identity(scene, [unicodedata.normalize("NFC", row.get(field, "").strip())
+                            for row in (original, work) for field in PARTS])
+
+
+def sample_parts(edits):
+    # Keep the first work's vote identifier across later copies so that a
+    # dismissal survives. Each copy still owns its individual reference switch.
+    anchors = {}
+    for item in sorted(edits, key=lambda row: row["position"]):
+        anchors.setdefault(item["copy_id"], item["key"])
+    seen = {part: set() for part in PARTS}
+    for item in edits:
+        item.pop("position")
+        group = item["copy_id"]
+        item["vote_key"] = anchors[group]
+        sampling = item["sampling"] = {}
+        for part, selected in seen.items():
+            if not allows(item, part):
+                continue
+            if group in selected:
+                sampling[part] = "duplicate"
+            elif len(selected) >= WINDOW:
+                sampling[part] = "older"
+            else:
+                selected.add(group)
+                sampling[part] = "counted"
+
+
+def _counted(item):
+    result = {}
+    for part, state in item["sampling"].items():
+        if state == "counted":
+            result.update(features(item, part))
+    return result
+
+
+def model_samples(items):
+    groups = {}
+    for item in items:
+        if signal := _counted(item):
+            groups.setdefault(item["copy_id"], {}).update(signal)
+    return list(groups.values())
+
+
 def describe(item):
-    signal = features(item)
+    signal = _counted(item)
     return [text for key, text in CHANGES.items() if signal.get(key)]
 
 
@@ -71,7 +119,7 @@ def _baselines(db, scopes, scene):
                AND json_extract(h.data,'$.content.selected_topic.creative_brief') IS NULL
                AND json_extract(c.data,'$.selected_topic.creative_brief') IS NULL
         )
-        SELECT e.article, e.history, json_extract(h.data,'$.content') AS original, c.data AS current
+        SELECT e.article, e.history, c.rowid AS position, json_extract(h.data,'$.content') AS original, c.data AS current
           FROM edits e JOIN objects h ON h.id=e.history JOIN objects c ON c.id=e.article
          WHERE e.position=1 AND (? IS NULL OR json_extract(h.data, '$.content.writing_skill.scene')=?)
          ORDER BY e.modified DESC,e.seq DESC LIMIT 30
@@ -124,6 +172,7 @@ def samples(store, db, current, policy, platform):
         if not parts:
             continue
         yield dict(kind="edit", key=token, title=work.get("title", "")[:80] or "未命名稿件",
+                   copy_id=_copy_id(signal["scene"], original, work), position=row["position"],
                    scene=signal["scene"], focus=focus, included=focus == "all" or PARTS.get(focus) in parts,
                    before=signal["before"], after=signal["after"],
                    parts=parts, signal=signal, edition=editions,

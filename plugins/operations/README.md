@@ -584,7 +584,9 @@ Desktop `use-web-takeover.ts` 保留明确接管意图、串行发送控制请�
 
 [普通稿件](writing_edits.py)允许将标题、正文分开参考。`edit_focus` 带上 `platform`、`stamp`、`outcome_stamp`、`sample` 与 `focus`。可选 `all`、`none`、`title`、`body`。仅当两处都有改动时才能指定单项。部分参考沿用 `excluded_outcomes` 排除整篇，并在同一偏好中按作品记录允许的部分。仅支持整篇暂停的旧插件回读时自动排除整篇。更早、不支持普通改稿暂停的版本不具备此保护。
 
-[偏好建议](writing_learning.py)仍从最多 8 篇取样，普通稿件仅在实际改动且允许参考的部分计票。模型只收到对应的改动特征和场景，单独的评分、范文和写法反馈保持各自的选择。已有忽略记录继续核对。
+[偏好建议](writing_learning.py)对普通稿件的标题、正文各取最近 8 篇符合条件的改动。模型只收到对应的改动特征和场景，单独的评分、范文和写法反馈保持各自的选择。已有忽略记录继续核对。
+
+[改稿取样](writing_edits.py)在按场景和作品版本筛选的最近 30 份候选内，对照生成稿和当前稿的完整标题与正文。使用 NFC 规范化并去掉首尾空白，保留段落和文中空格。相同场景下两版文字都一致的记录，每项只计一次，保留每份记录的参考开关。模型统计按作品合并实际入选的字段。旧版忽略记录在合并后的依据相同时仍生效。测试环境运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/edit_sampling_rollback.py` 验证旧版决定和副本重新编辑。
 
 [改稿建议记录](writing_edit_decisions.py)在当前主题、平台和账号的偏好内保存最近 30 条本地建议决定，只记录统计说明和版本定位信息，不复制稿件或标题。通过 `undo_edit_decision` 提交偏好版本和决定编号。撤销采纳从连续的历史版本中读取原值，只还原未再变更的目标字段，仍保留同一建议的忽略标记。取消忽略仅移除相应标记，按当前证据重新筛选。没有明确决定类型的旧标记不能推断为采纳或忽略。测试环境运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/edit_decisions_rollback.py` 核对旧版手改与回退。
 
