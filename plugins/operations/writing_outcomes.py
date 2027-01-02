@@ -165,6 +165,28 @@ def check(report, stamp):
         raise DraftConflict(STALE)
 
 
+def recommendation(store, db, current, policy, platform, body, scene):
+    # The displayed catalog still belongs to the saved scene. A draft can
+    # select another scene before asking for advice, without saving it first.
+    shown = collect(store, db, current, policy, platform)
+    if "outcome_stamp" in body:
+        check(shown, body["outcome_stamp"])
+    elif body.get("recommended"):
+        raise DraftConflict(STALE)
+    report = shown
+    changed = scene != current["values"]["scene"]
+    if changed:
+        scoped = {**current, "values": {**current["values"], "scene": scene}}
+        report = collect(store, db, scoped, policy, platform)
+    stamp = identity("writing-recommendation", body["stamp"], scene, (report or {}).get("stamp"))
+    if "recommendation_stamp" in body:
+        if body["recommendation_stamp"] != stamp:
+            raise DraftConflict(STALE)
+    elif body.get("recommended") and (changed or "recommended_fields" in body):
+        raise DraftConflict(STALE)
+    return report, stamp
+
+
 def _focus(item, body):
     if body.get("action") == "edit_focus":
         from .writing_edits import PARTS

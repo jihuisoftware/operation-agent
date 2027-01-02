@@ -2,6 +2,7 @@ import { host, type PluginContext, useValue } from '@hermes/plugin-sdk'
 import { useEffect, useState } from 'react'
 
 import type { Creation, EditPair } from './creative-settings'
+import { type Adoption, adoptionFields, sceneWarning, trackAdoption } from './preference-adoption'
 import { guardWorkspaceChange } from './workspace-navigation'
 import { $workspaceDirty, ownerKey } from './workspace-state'
 import type { OutcomeReport } from './writing-outcomes'
@@ -77,10 +78,12 @@ interface Catalog {
   choices: Record<Dimension, string[]>
   values: StyleValues
   history: StyleVersion[]
+  current_reason?: string
   suggestions: Suggestion[]
   active: boolean
 }
 interface Proposal {
+  recommendation_stamp?: string
   values: StyleValues
   reason: string
   basis: Record<string, number>
@@ -92,14 +95,12 @@ interface Sample {
 
 const path = '/writing-preferences'
 
-function evidence(action: string, outcomes?: OutcomeReport, proposal?: Proposal) {
+function evidence(action: string, outcomes?: OutcomeReport, adoption?: Adoption) {
   // A later edit must not silently become the basis for accepting a
   // recommendation that was made when there were no usable samples.
-  if (outcomes || action === 'suggest' || (action === 'save' && proposal)) {
-    return { outcome_stamp: outcomes?.stamp ?? null }
-  }
+  const fields = adoptionFields(action, adoption)
 
-  return {}
+  return outcomes || action === 'suggest' || adoption ? { ...fields, outcome_stamp: outcomes?.stamp ?? null } : fields
 }
 
 function savedNotice(action: string, extra: Record<string, unknown>) {
@@ -137,6 +138,8 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
   const [notice, setNotice] = useState('')
   const [reload, setReload] = useState(0)
   const [proposal, setProposal] = useState<Proposal>()
+  const [adoption, setAdoption] = useState<Adoption>()
+  const sceneConflict = Boolean(adoption && adoption.scene !== values?.scene)
   const [sample, setSample] = useState<Sample>()
   const [seed, setSeed] = useState('')
   const [creationDirty, setCreationDirty] = useState(false)
@@ -172,6 +175,7 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
     setNotice('')
     setError('')
     setProposal(undefined)
+    setAdoption(undefined)
     setSample(undefined)
     setSeed('')
     setCreationDirty(false)
@@ -196,19 +200,28 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
     }
   }, [ctx, platform, reload, article])
 
-  function edit(next: StyleValues, keepProposal = false) {
+  function edit(next: StyleValues, accepting = false) {
+    if (!data || !values) { return }
+    setAdoption(trackAdoption(adoption, data.values, values, next, accepting ? proposal : undefined))
     setValues(next)
     setSample(undefined)
 
-    if (!keepProposal) {
+    if (!accepting) {
       setProposal(undefined)
     }
 
+    if (error === sceneWarning) { setError('') }
     setNotice('')
   }
 
   async function run(action: string, extra: Record<string, unknown> = {}) {
     if (!data || busy || !data.active) {
+      return
+    }
+
+    if (sceneConflict) {
+      setError(sceneWarning)
+
       return
     }
 
@@ -218,7 +231,7 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
     setNotice('')
 
     const body = { stamp: data.stamp, platform, action, ...(article ? { single: true } : {}),
-      ...evidence(action, data.outcomes, proposal), ...extra }
+      ...evidence(action, data.outcomes, adoption), ...extra }
 
     try {
       if (action === 'suggest' || action === 'preview') {
@@ -249,7 +262,7 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
 
       const saved = await ctx.rest<Catalog>(path, {
         method: 'PUT',
-        body: { ...body, ...(action === 'save' ? { values, recommended: Boolean(proposal) } : {}) }
+        body: { ...body, ...(action === 'save' ? { values } : {}) }
       })
 
       if (signal.aborted) {
@@ -257,7 +270,10 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
       }
 
       setData({ ...saved, signal })
-      edit(saved.values)
+      setValues(saved.values)
+      setSample(undefined)
+      setProposal(undefined)
+      setAdoption(undefined)
       setNotice(savedNotice(action, extra))
     } catch (reason) {
       if (!signal.aborted) {
@@ -293,6 +309,8 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
     error,
     notice,
     proposal,
+    adoption,
+    sceneConflict,
     sample,
     seed,
     dirty,

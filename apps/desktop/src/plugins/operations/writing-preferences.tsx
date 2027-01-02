@@ -21,6 +21,7 @@ import { useState } from 'react'
 import { ScoreOverview } from './article-score'
 import { CreativeSettings } from './creative-settings'
 import { PlatformAppIcon } from './platform-app-icon'
+import { AdoptedPreferences } from './preference-adoption'
 import { dimensions, type StyleValues, type StyleVersion, useWritingPreferences } from './use-writing-preferences'
 import { WritingOutcomes } from './writing-outcomes'
 import { ReferenceWorks } from './writing-references'
@@ -50,6 +51,8 @@ function History({ model }: { model: Model }) {
             <DialogTitle>历史版本</DialogTitle>
             <DialogDescription>恢复时保留当前版本，已写好的文章不变。</DialogDescription>
           </DialogHeader>
+          {model.data!.current_reason &&
+            <p className="text-sm">当前版本 V{model.data!.revision} · {model.data!.current_reason}</p>}
           <div className="max-h-80 divide-y overflow-y-auto">
             {!history.length && (
               <p className="py-6 text-center text-sm text-muted-foreground">首次保存后可查看历史版本</p>
@@ -214,7 +217,7 @@ function TryStyle({ model }: { model: Model }) {
       />
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs text-muted-foreground">不存稿 · 不发布</span>
-        <Button onClick={() => void model.run('preview')} size="sm" variant="outline">
+        <Button disabled={model.sceneConflict} onClick={() => void model.run('preview')} size="sm" variant="outline">
           <Codicon name="sparkle" />
           {model.busy === 'preview' ? '试写中…' : sample ? '再写一段' : '试写'}
         </Button>
@@ -254,6 +257,7 @@ function Learning({ model }: { model: Model }) {
       {report && <WritingOutcomes disabled={model.dirty || !!model.busy || !model.data?.active || model.creationDirty}
         focus={(sample, focus) => void model.run('edit_focus', { sample, focus })} report={report}
         select={(sample, included) => void model.run('outcome', { sample, included })} />}
+      {model.adoption && <AdoptedPreferences adoption={model.adoption} edit={model.edit} labels={labels} values={model.values!} />}
       {proposal && (
         <section className="space-y-2 border-l-2 border-primary/50 pl-3 text-sm" role="status">
           <p className="font-medium">{changes.length ? '建议调整' : '推荐与当前偏好一致'}</p>
@@ -395,6 +399,9 @@ export function WritingPreferences({ ctx }: { ctx: PluginContext }) {
     )
   }
 
+  const locked = !!busy || !data.active
+  const canApply = !locked && !model.sceneConflict
+
   return (
     <section aria-label="创作偏好" className="@container mx-5 my-5 rounded-xl border border-foreground/10 bg-card">
       <StyleHeader model={model} />
@@ -410,7 +417,7 @@ export function WritingPreferences({ ctx }: { ctx: PluginContext }) {
       )}
       <fieldset
         className="grid min-w-0 gap-6 p-5 @2xl:grid-cols-[minmax(0,1.55fr)_minmax(15rem,1fr)]"
-        disabled={!!busy || !data.active || model.creationDirty}
+        disabled={locked || model.creationDirty}
       >
         <Choices model={model} />
         <div className="min-w-0 space-y-5">
@@ -427,11 +434,11 @@ export function WritingPreferences({ ctx }: { ctx: PluginContext }) {
             撤销修改
           </Button>
         )}
-        <Button disabled={!!busy || !data.active || model.creationDirty} onClick={() => void model.run('suggest')} variant="outline">
+        <Button disabled={!canApply || model.creationDirty} onClick={() => void model.run('suggest')} variant="outline">
           <Codicon name="sparkle" />
           {busy === 'suggest' ? '推荐中…' : 'AI 推荐'}
         </Button>
-        <Button disabled={!dirty || !!busy || !data.active} onClick={() => void model.run('save')}>
+        <Button disabled={!dirty || !canApply} onClick={() => void model.run('save')}>
           {busy === 'save' ? '保存中…' : '保存偏好'}
         </Button>
       </footer>

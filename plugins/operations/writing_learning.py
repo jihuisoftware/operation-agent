@@ -106,8 +106,10 @@ def context(store, policy, day, platform, current, rows, report=None):
         edits = [writing_edits.features(item) for item in edits]
         scores = article_scores.evidence(current, rows, current['values']['scene'])
         ratings = writing_style.ratings(current, rows)
+        scene = current['values']['scene']
         signals = [{'反馈': mark['rating'], '场景': mark['scene'], '字数': rows[key]['length'],
-                    '问句标题': rows[key]['title'].endswith(('？', '?'))} for key, mark in ratings.items()]
+                    '问句标题': rows[key]['title'].endswith(('？', '?'))} for key, mark in ratings.items()
+                   if scene == writing_style.AUTO or mark['scene'] in (scene, writing_style.AUTO)]
         if not store.workspace:
             return {'写法反馈': signals, '改稿统计': edits, '文章评分': scores}
         row = db.execute("SELECT data FROM directory.resources WHERE business_id=? AND kind='candidate' "
@@ -132,13 +134,15 @@ RULES = (
 )
 
 
-def _check_live(db, store, platform, version, policy, body, report):
+def _check_live(db, store, platform, version, policy, body, review, scene):
     from . import writing_outcomes
 
     db.execute("BEGIN")
     live, _, _, rows = prefs.editor(store, db, platform, version, policy, body)
-    if body["mode"] == "suggest":
-        writing_outcomes.check(writing_outcomes.collect(store, db, live, policy, platform), (report or {}).get("stamp"))
+    if review is not None:
+        _, latest = writing_outcomes.recommendation(store, db, live, policy, platform, body, scene)
+        if latest != review:
+            raise DraftConflict(writing_outcomes.STALE)
     return live, rows
 
 
@@ -166,9 +170,9 @@ def generate(store, body):
     with store.connection() as db:
         db.execute("BEGIN")
         current, names, _, rows = prefs.editor(store, db, platform, version, policy, body)
-        report = writing_outcomes.collect(store, db, current, policy, platform) if mode == "suggest" else None
-        if "outcome_stamp" in body and mode == "suggest":
-            writing_outcomes.check(report, body["outcome_stamp"])
+        report = review = None
+        if mode == "suggest" or body.get("recommended"):
+            report, review = writing_outcomes.recommendation(store, db, current, policy, platform, body, values["scene"])
     token = uuid.uuid4().hex
     if not store.lease(token):
         raise ValueError('当前主题有任务进行中，请稍后再试')
@@ -177,7 +181,7 @@ def generate(store, body):
         data = {'计划': project(policy), '平台': names[platform], '当前偏好': values}
         instruction = RULES
         if mode == 'suggest':
-            evidence = context(store, policy, day, platform, current, rows, report)
+            evidence = context(store, policy, day, platform, {**current, "values": values}, rows, report)
             if evidence["改稿统计"]:
                 instruction += '普通稿件的改稿统计按标题和正文分别提供，只参考给出的变化。缺少的部分不能推断其写法或修改原因。'
             if report and not report.get("edits_only"):
@@ -197,7 +201,7 @@ def generate(store, body):
             task = ('按目标平台和当前偏好试写。自动判断时按素材选择场景。只返回 title 和 body 两个字符串。'
                     '素材为空时用主题写一句观察或真实的问题，不假设用户的亲身经历。标题最多20字，正文最多900字。')
         with store.connection() as db:
-            live, rows = _check_live(db, store, platform, version, policy, body, report)
+            live, rows = _check_live(db, store, platform, version, policy, body, review, values["scene"])
             if mode == "preview":
                 inputs = _preview_inputs(db, live, rows, policy, platform, values, seed)
                 preview_stamp = identity(inputs)
@@ -209,7 +213,7 @@ def generate(store, body):
                 sites.adapt(data, sites.target(store, db, platform)[0])
         result = model.generate(store, policy, day, instruction + task, data, manual=True, evidence_only=True, output_limit=1800)
         with store.connection() as db:
-            live, rows = _check_live(db, store, platform, version, policy, body, report)
+            live, rows = _check_live(db, store, platform, version, policy, body, review, values["scene"])
             if mode == "preview" and identity(_preview_inputs(db, live, rows, policy, platform, values, seed)) != preview_stamp:
                 raise DraftConflict("试写依据已变化，请核对创作偏好后重试")
         if not isinstance(result, dict):
@@ -225,6 +229,6 @@ def generate(store, body):
             proposed['avoid'] = values['avoid']
         reason = result.get('reason')
         return {'values': proposed, 'reason': reason[:120] if isinstance(reason, str) else '',
-                'basis': {k: len(rows) for k, rows in evidence.items()}}
+                'basis': {k: len(rows) for k, rows in evidence.items()}, 'recommendation_stamp': review}
     finally:
         store.release(token)

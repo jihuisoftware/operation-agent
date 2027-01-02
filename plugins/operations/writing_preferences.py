@@ -17,6 +17,8 @@ CHOICES = {
     'visual': ['跟随计划', '生活实拍感', '简洁留白', '图解步骤'],
 }
 LIMITS = {'notes': 240, 'avoid': 120}
+RECOMMENDED = {'voice': '口吻', 'length': '篇幅', 'headline': '标题', 'visual': '配图',
+               'notes': '写作习惯', 'avoid': '避免使用'}
 PLATFORM_NAMES = {key: name for key, name, _ in PLATFORMS}
 
 
@@ -248,6 +250,7 @@ def catalog(store, platform, article=None):
             'topic': policy['topic'] or '未设置主题', 'business': (store.scope or {}).get('business_name', ''),
             'plan_style': policy['style'], 'audience': policy['audience'], 'active': enabled,
             'revision': current['revision'], 'values': current['values'], 'suggestions': ideas,
+            'current_reason': current.get('reason', '') if current['own'] and not article else '',
             'history': list(reversed(current['history']))}
 
 
@@ -260,6 +263,27 @@ def _share(db, current, action):
                    (current['shared_key'], encoded(shared)))
     else:
         db.execute('DELETE FROM directory.preferences WHERE id=?', (current['shared_key'],))
+
+
+def _save(store, db, current, policy, platform, body):
+    from . import writing_outcomes
+
+    values = validate(body.get('values'))
+    if body.get('recommended', False) is False:
+        if 'recommended_fields' in body or 'recommendation_stamp' in body:
+            raise ValueError('请确认采纳的推荐项目')
+        return values, '手动保存'
+    if body['recommended'] is not True:
+        raise ValueError('请确认是否采纳推荐')
+    writing_outcomes.recommendation(store, db, current, policy, platform, body, values['scene'])
+    if 'recommended_fields' not in body:
+        return values, '采纳 AI 推荐'
+    fields = body['recommended_fields']
+    if (not isinstance(fields, list) or not 1 <= len(fields) <= len(RECOMMENDED)
+            or any(not isinstance(k, str) or k not in RECOMMENDED or values[k] == current['values'][k] for k in fields)
+            or len(set(fields)) != len(fields)):
+        raise ValueError('请核对实际采纳的推荐项目')
+    return values, '采纳 AI 推荐 · ' + '、'.join(label for k, label in RECOMMENDED.items() if k in fields)
 
 
 def _change(current, body, report):
@@ -279,9 +303,6 @@ def _change(current, body, report):
         current['ignored'] = [*current['ignored'], idea['id']][-30:]
         values = {**current['values'], **idea['changes']} if action == 'accept' else current['values']
         reason = idea['evidence']
-    elif action == 'save':
-        values = validate(body.get('values'))
-        reason = '采纳 AI 推荐' if body.get('recommended') is True else '手动保存'
     else:
         raise ValueError('未知的偏好操作')
     return values, reason
@@ -297,12 +318,14 @@ def update(store, body):
         current, _, _, rows = editor(store, db, platform, version, policy, body, article=body.get('article'))
         values = current['values']
         report = None
-        if action in ('outcome', 'edit_focus', 'accept', 'ignore') or body.get('recommended'):
+        if action in ('outcome', 'edit_focus', 'accept', 'ignore'):
             report = writing_outcomes.collect(store, db, current, policy, platform)
             if 'outcome_stamp' in body:
                 writing_outcomes.check(report, body['outcome_stamp'])
         handlers = {'feedback': style_rules.rate, 'score': article_scores.save}
-        if action in ('outcome', 'edit_focus'):
+        if action == 'save':
+            values, reason = _save(store, db, current, policy, platform, body)
+        elif action in ('outcome', 'edit_focus'):
             writing_outcomes.toggle(current, body, report)
         elif action in handlers:
             handlers[action](current, body, rows)
