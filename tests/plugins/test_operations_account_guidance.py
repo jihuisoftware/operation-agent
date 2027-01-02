@@ -155,6 +155,8 @@ def test_withdrawing_a_review_during_writing_discards_only_the_inflight_draft(de
 
 
 def test_waiting_account_trial_does_not_change_a_task_when_the_author_switches(plan):
+    from tests.plugins.test_operations_trial_routing import candidate
+
     store, day, slots = plan
     task = assignments.support.cards(store)["topics"]
     operator_plan.revise(store, task["id"], dict(revision=task["revision"], action="edit", instruction="核对门店地址"))
@@ -168,15 +170,19 @@ def test_waiting_account_trial_does_not_change_a_task_when_the_author_switches(p
     assert assignments.experience(store)["trial_state"] == "waiting"
     generate.login(store, advice.SITE, account="other")
     policy = store.policy()[1]
-    slots = slots + [(day, "content", "daily:story")]
+    slots = slots + [candidate(store, day, "douyin", "人工发布")]
     list(operator_plan.scheduled(store, policy, datetime.now(UTC), slots))
     cards = assignments.support.cards(store)
     assert assignments.experience(store)["trial_state"] == "waiting"
-    assert item["statement"] not in cards["content"]["reason"]
+    assert item["statement"] not in cards["trial"]["reason"]
     assert cards["topics"]["instruction"] == "核对门店地址"
-    generate.login(store, advice.SITE)
-    list(operator_plan.scheduled(store, policy, datetime.now(UTC), slots))
-    assert assignments.experience(store)["trial_task_id"] == cards["content"]["id"]
+    matching = candidate(store, day)
+    list(operator_plan.scheduled(store, policy, datetime.now(UTC), slots + [matching]))
+    assigned = assignments.experience(store)["trial_task_id"]
+    assert assigned != cards["trial"]["id"]
+    target, = [task for task in operator_plan.snapshot(store.workspace, store.scope["business_id"])["tasks"]
+               if task["id"] == assigned]
+    assert target["accounts"] == {advice.SITE: "author"}
 
 
 def test_account_change_during_recommendation_cannot_return_a_stale_proposal(desk, monkeypatch):

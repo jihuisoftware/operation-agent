@@ -213,8 +213,12 @@ def _change_experience(row, action, body, day):
         if action == "observe":
             row["guidance"] = "observe"
         if action == "trial":
+            from .learning.account_scope import owner
             from .operator_experiments import specification
 
+            # A repeat trial starts a fresh observation series, not a new author.
+            if account := owner(row):
+                row["trial_account"] = account
             row["trial_epoch"] = body["epoch"]
             row["experiment"] = specification(row, body, day)
             row.update(

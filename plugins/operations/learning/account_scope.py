@@ -28,6 +28,8 @@ def owner(row):
     if row.get("category") not in ("平台特点", "内容实验"):
         return None
     evidence = [item for item in row.get("evidence", []) if isinstance(item, dict) and item.get("content_id")]
+    if row.get("trial_account"):
+        evidence.append({"platform": row.get("platform"), "account_id": row["trial_account"]})
     if row.get("daily_comparison"):
         evidence.append(row["daily_comparison"])
     evidence.extend(row.get("observations", [])[-2:])

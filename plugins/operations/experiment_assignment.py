@@ -12,42 +12,75 @@ HUMAN_CHOICE = """EXISTS(SELECT 1 FROM events e WHERE e.kind='operator_plan_chan
     AND json_extract(e.data,'$.actor')='operator')"""
 
 
-def _task(db, business, day, epoch):
-    return db.execute(f"""SELECT id,reason,revision FROM operator_tasks t
-        WHERE day=? AND epoch=? AND state='ready' AND stage IN ('topics','content','trial')
-        AND policy_version=(SELECT version FROM settings WHERE id=1)
+def _tasks(db, scope, day, epoch):
+    return db.execute(f"""SELECT t.id,t.reason,t.revision,t.stage,
+        json_extract(o.data,'$.accounts') AS accounts,
+        json_extract(p.data,'$.platform') AS site,json_extract(p.data,'$.account') AS author
+        FROM operator_tasks t LEFT JOIN operator_targets o ON o.task_id=t.id
+        LEFT JOIN directory.resources p ON t.stage='trial' AND p.business_id=? AND p.kind='candidate'
+            AND p.id=substr(t.slot,length('operator:trial:')+1)
+            AND json_extract(p.data,'$.topic_id')=? AND json_extract(p.data,'$.status')='trial'
+            AND coalesce(json_extract(p.data,'$.awaiting_renewal'),0)=0
+            AND json_extract(p.data,'$.review_on')>t.day
+        WHERE t.day=? AND t.epoch=? AND t.state='ready' AND t.stage IN ('topics','content','trial')
+        AND t.policy_version=(SELECT version FROM settings WHERE id=1)
         AND NOT {HUMAN_CHOICE}
         AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.day=t.day AND r.stage=t.stage AND r.slot=t.slot)
         AND NOT EXISTS (SELECT 1 FROM directory.resources x WHERE x.kind='experience'
                         AND x.business_id=? AND json_extract(x.data,'$.trial_task_id')=t.id)
-        ORDER BY CASE stage WHEN 'content' THEN 0 WHEN 'trial' THEN 1 ELSE 2 END,rowid LIMIT 1""",
-        (day, epoch, business)).fetchone()
+        ORDER BY CASE t.stage WHEN 'content' THEN 0 WHEN 'trial' THEN 1 ELSE 2 END,t.rowid""",
+        (scope["business_id"], scope["id"], day, epoch, scope["business_id"])).fetchall()
+
+
+def _matches_target(platform, owner, targets):
+    if not platform:
+        return owner is None
+    return platform in targets and (owner is None or bool(owner and targets[platform] == owner))
+
+
+def _suitable(task, platform, owner, logins):
+    targets = json.loads(task["accounts"] or "{}")
+    if task["stage"] == "trial":
+        site, author = task["site"], task["author"]
+        if not site or not author or targets.get(site) != author:
+            return False
+        if author != "人工发布" and logins.get(site) != author:
+            return False
+    return _matches_target(platform, owner, targets) and (owner is None or owner == logins.get(platform))
 
 
 def attach(store, db, day, epoch, *, key=None):
     from .learning import account_scope
     from .operator_memory import save
 
-    business = store.scope["business_id"]
+    scope = store.scope
+    business = scope["business_id"]
     experiments = db.execute("""SELECT data FROM directory.resources WHERE business_id=? AND kind='experience'
         AND json_extract(data,'$.trial_day')=? AND json_extract(data,'$.topic_id')=?
         AND json_extract(data,'$.trial_epoch')=? AND json_extract(data,'$.trial_task_id') IS NULL
         AND json_extract(data,'$.status')='observing' AND json_type(data,'$.experiment')='object'
         AND coalesce(json_extract(data,'$.unverified_metric'),0)=0
         AND (? IS NULL OR id=?) ORDER BY created,id""",
-        (business, day, store.scope["id"], epoch, key, key))
-    for raw, in experiments:
-        row = json.loads(raw)
-        if account_scope.matches(row, account_scope.current(db, store.scope, row.get("platform"))):
+        (business, day, scope["id"], epoch, key, key)).fetchall()
+    if not experiments:
+        return
+    tasks = _tasks(db, scope, day, epoch)
+    logins = {site: user for site, (slot, user) in account_scope.confirmed(db, business).items()
+              if slot == scope["account"]}
+    # Reserve matching slots for platform-specific work before placing a
+    # general experiment that can also run on a neutral topic-selection task.
+    waiting = [json.loads(raw) for raw, in experiments]
+    for row in sorted(waiting, key=lambda item: not item.get("platform")):
+        owner = account_scope.owner(row)
+        task = next((t for t in tasks if _suitable(t, row.get("platform"), owner, logins)), None)
+        if not task:
+            continue
+        tasks.remove(task)
+        row.update(trial_task_id=task["id"], revision=row["revision"] + 1)
+        save(db, business, "experience", row)
+        _reason(store, db, task, row, "trial", "验证运营经验：" + row["statement"])
+        if not tasks:
             break
-    else:
-        return
-    task = _task(db, business, day, epoch)
-    if not task:
-        return
-    row.update(trial_task_id=task["id"], revision=row["revision"] + 1)
-    save(db, business, "experience", row)
-    _reason(store, db, task, row, "trial", "验证运营经验：" + row["statement"])
 
 
 def _reason(store, db, task, row, action, reason):
@@ -72,11 +105,16 @@ def _original(row, task, changes):
 
 
 def annotate(experiences, tasks, dates, epoch):
+    from .learning.account_scope import owner
+
     index = {(task["topic_id"], task["id"]): task for task in tasks}
     for row in experiences:
         if not row.get("trial_day") or row["trial_day"] != dates.get(row["topic_id"]):
             continue
         task = index.get((row["topic_id"], row.get("trial_task_id")))
+        if task:
+            row["trial_target"] = " · ".join(filter(None, [task.get("platform"), task["label"]]))
+            row["trial_mismatch"] = not _matches_target(row.get("platform"), owner(row), task.get("accounts", {}))
         state = "locked"
         if row.get("trial_epoch") == epoch and row["status"] == "observing":
             if not row.get("trial_task_id"):

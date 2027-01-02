@@ -37,37 +37,68 @@ def specification(row, body, day):
     }
 
 
-def evidence_for_review(store, row, metrics):
-    trial = row.get("experiment")
-    if not trial:
-        return [], ""
+def _subjects(store, task):
+    from .trial_attribution import issues
+
     with store.connection() as db:
+        db.execute("BEGIN")
         outputs = db.execute(
-            """SELECT c.id FROM objects c JOIN runs r ON r.id=json_extract(c.data,'$.run_id')
+            """SELECT c.id,c.kind,json_extract(c.data,'$.platform') AS platform,
+                      json_extract(c.data,'$.account') AS author,p.data AS receipt
+               FROM objects c JOIN runs r ON r.id=json_extract(c.data,'$.run_id')
                JOIN operator_tasks t ON t.slot=r.slot AND t.day=r.day AND t.stage=r.stage
+               LEFT JOIN objects p ON p.id='receipt:'||c.id AND p.kind='platform_receipt'
                WHERE t.id=? AND c.kind IN ('content','platform_draft')""",
-            (row.get("trial_task_id"),),
+            (task,),
         ).fetchall()
-    subjects = {r["id"] for r in outputs}
-    with store.connection() as db:
+        subjects = {r["id"] for r in outputs}
         subjects.update(
             r[0]
             for r in db.execute(
                 """SELECT c.id FROM objects c JOIN objects b ON b.id=json_extract(c.data,'$.selected_topic.brief_id')
                JOIN runs r ON r.id=json_extract(b.data,'$.run_id') JOIN operator_tasks t ON t.day=r.day
                AND t.slot=r.slot AND t.stage=r.stage WHERE t.id=? AND c.kind='content' AND b.kind='brief'""",
-                (row.get("trial_task_id"),),
+                (task,),
             )
         )
 
+    authors = {}
+    for item in outputs:
+        if item["kind"] == "platform_draft":
+            receipt = json.loads(item["receipt"] or "{}")
+            author = receipt.get("account_id") if item["author"] == "人工发布" else item["author"]
+            if issues(receipt.get("web_check", {})) or receipt.get("account_id", author) != author:
+                author = None
+            authors[item["id"]] = (item["platform"], author)
+    return subjects, authors
+
+
+def evidence_for_review(store, row, metrics):
+    from .learning.account_scope import owner
+
+    trial = row.get("experiment")
+    if not trial:
+        return [], ""
+    subjects, authors = _subjects(store, row.get("trial_task_id"))
+    # A general hypothesis has no platform until its first observation.
+    # Continue that series on the original platform without changing the
+    # user's saved preference or using the account currently signed in.
+    previous = row.get("observations") or []
+    platform = row["platform"] or (previous[-1].get("platform") if previous else "")
+    account = owner({**row, "platform": platform})
     groups = {}
-    since = row["observations"][-1]["day"] if row.get("observations") else ""
+    since = previous[-1]["day"] if previous else ""
     for observation in sorted(metrics, key=lambda r: r.get("day") or "", reverse=True):
         observed = observation.get("day") or ""
         if observed <= since or observed < trial["start"]:
             continue
         key = basis(observation)
-        if not key or key.name != trial["metric"] or (row["platform"] and key.platform != row["platform"]):
+        if not key or key.name != trial["metric"] or (platform and key.platform != platform):
+            continue
+        if account is not None and account != key.account_id:
+            continue
+        actual = authors.get(observation["content_id"])
+        if actual and actual != (key.platform, key.account_id):
             continue
         if trial["control"] and observation["content_id"] not in subjects | {trial["control"]}:
             continue

@@ -58,6 +58,8 @@ export interface Experience {
   assets: string[]
   trial_task_id?: string
   trial_state?: 'waiting' | 'assigned' | 'locked'
+  trial_target?: string
+  trial_mismatch?: boolean
   question_origin?: string
   conditions?: string
   counterexample?: string
@@ -96,6 +98,22 @@ function VisualEvidence({ ctx, assets }: { ctx: PluginContext; assets: string[] 
   )
 }
 
+function TrialAssignment({ row, change }: Pick<EntryProps, 'row' | 'change'>) {
+  return <div className="flex flex-wrap items-center gap-2 text-sm">
+    {row.trial_target && <span>关联任务 · {row.trial_target}</span>}
+    {row.trial_mismatch && <span role="status">任务平台或账号与原经验不符，请核对原安排。</span>}
+    {row.trial_state === 'waiting' && row.platform && (
+      <span>正在等待同平台的任务。有原试验账号时，任务账号也须一致。</span>
+    )}
+    {row.trial_state === 'locked' ? (
+      <span className="text-muted-foreground">试验已开始或安排已变化，不能撤回原任务。可标为失效，停止后续使用。</span>
+    ) : <>
+      <span>{row.trial_state === 'assigned' ? '撤回将恢复原任务说明，经验保留为观察中。' : '撤回后停止等待，经验保留为观察中。'}</span>
+      <Button onClick={() => void change('cancel_trial')} variant="outline">撤回今天的试验</Button>
+    </>}
+  </div>
+}
+
 function TrialForm({ row, change }: Pick<EntryProps, 'row' | 'change'>) {
   const [metric, setMetric] = useState(row.experiment?.metric || '有效咨询')
   const [variable, setVariable] = useState(row.experiment?.variable || row.suggested_experiment || row.statement)
@@ -103,15 +121,8 @@ function TrialForm({ row, change }: Pick<EntryProps, 'row' | 'change'>) {
   const [direction, setDirection] = useState('higher')
   const [review, setReview] = useState('')
 
-  if (row.trial_state === 'locked') {
-    return <p className="text-sm text-muted-foreground">试验已开始或安排已变化，不能撤回原任务。可标为失效，停止后续使用。</p>
-  }
-
   if (row.trial_state) {
-    return <div className="flex flex-wrap items-center gap-2 text-sm">
-      <span>{row.trial_state === 'assigned' ? '撤回将恢复原任务说明，经验保留为观察中。' : '撤回后停止等待，经验保留为观察中。'}</span>
-      <Button onClick={() => void change('cancel_trial')} variant="outline">撤回今天的试验</Button>
-    </div>
+    return <TrialAssignment change={change} row={row} />
   }
 
   return (
@@ -119,6 +130,7 @@ function TrialForm({ row, change }: Pick<EntryProps, 'row' | 'change'>) {
       <summary className="cursor-pointer">今天试一次</summary>
       <div className="grid gap-2 py-2">
         <p className="text-sm text-muted-foreground">仅关联今天尚未执行、未经人工处理的写稿、试运营或选题任务。没有合适任务时等待，不会改动已确认的安排。</p>
+        {row.platform && <p className="text-sm">只安排到同一平台。来自账号试验的经验也须匹配原账号。</p>}
         <label>
           本次只改变 <input maxLength={800} onChange={e => setVariable(e.target.value)} value={variable} />
         </label>
