@@ -117,8 +117,8 @@ export function ScheduledInboxes({ policy, options, issues = {}, change }: Props
       })}
       {Object.keys(selected).length > 0 && (
         <p className="text-xs text-muted-foreground">
-          自动拟稿会将新收到的评论文字交给当前文本模型，可能产生费用。每轮最多拟 3
-          条，其他评论留待人工处理。草稿需复核后自行发送。
+          自动拟稿会将新收到的评论文字交给当前文本模型，可能产生费用。每轮最多尝试 3
+          条，优先选择近期没有轮到的站点。其余评论留待人工处理，后续不会自动补拟。草稿需要单独复核。
         </p>
       )}
       {!sites.size && <p className="text-xs text-muted-foreground">暂无已勾选且能核实账号的平台。</p>}

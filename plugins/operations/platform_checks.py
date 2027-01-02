@@ -55,7 +55,7 @@ def _inbox(policy, site, authorized):
 
 
 def report(store):
-    from . import scheduled_inboxes, web_activity
+    from . import inbox_rotation, scheduled_inboxes, web_activity
     from .worker_heartbeat import connected
 
     with store.connection() as db:
@@ -66,6 +66,7 @@ def report(store):
         names = scheduled_inboxes.names_for(store, db)
         issues = {}
         authorized = {row["site"]: row["binding"] for row in scheduled_inboxes.options(store, db, issues=issues)}
+        ranks = inbox_rotation.priorities(store, db, policy, authorized)
         stamps = {site: None if site in issues else binding(store, db, site) for site in names}
         latest = {site: {} for site in names}
         for event, receipt in web_activity.history(db):
@@ -77,6 +78,7 @@ def report(store):
                  distribution=bool(policy["web_distribution"] and site != "xiaohongshu"),
                  inbox=_inbox(policy, site, authorized), drafts=site in policy["inbox_drafts"],
                  inbox_issue=issues.get(site, {}).get("reason"),
+                 draft_priority=ranks.get(site),
                  receipts=list(latest[site].values()))
             for site, name in names.items()
         ]

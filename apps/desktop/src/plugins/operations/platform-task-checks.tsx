@@ -27,6 +27,7 @@ interface Platform {
   inbox: keyof typeof inbox
   inbox_issue?: keyof typeof identityHints
   drafts: boolean
+  draft_priority?: number | null
   receipts: WebReceipt[]
 }
 
@@ -36,6 +37,20 @@ interface Snapshot {
   held: boolean
   replies: boolean
   platforms: Platform[]
+}
+
+function DraftOrder({ data }: { data: Snapshot }) {
+  if (!data.enabled || data.held) {return null}
+
+  const sites = data.platforms.filter(row => row.drafts && row.verified_account && row.inbox === 'selected'
+    && row.draft_priority && row.draft_priority > 0).sort((a, b) => a.draft_priority! - b.draft_priority!)
+
+  if (sites.length < 2) {return null}
+
+  return <div className="space-y-1 text-xs">
+    <p className="break-words font-medium">下轮拟稿顺序 · {sites.map(site => site.name).join(' → ')}</p>
+    <p className="text-muted-foreground">跳过没有合适新评论的站点，每站先选一条，再轮流补足。每轮最多尝试 3 条，未选中的评论留待人工处理。</p>
+  </div>
 }
 
 function Site({ row, scope }: { row: Platform; scope: OperationScope }) {
@@ -128,6 +143,7 @@ function Checks({ ctx, owner, scope, topic }: Props) {
             仅从本主题最近 100
             次网页执行中选取当前登录范围下各类任务的最近一次。时间为任务开始时间。回执仅说明当次结果，核对不会访问网站、领取任务或发送内容。
           </p>
+          <DraftOrder data={data} />
           {data.platforms.map(row => (
             <Site key={row.site} row={row} scope={scope} />
           ))}

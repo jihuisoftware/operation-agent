@@ -107,6 +107,10 @@ def _review_token(store, db, row, scope, draft, state):
     return digest(parts)
 
 
+def public_comment(text):
+    return isinstance(text, str) and 1 <= len(text.strip()) <= 2000 and not sensitive(text, keyword=True)
+
+
 def review_for(store, db, row, *, request=None):
     site, _, kind = row["kind"].partition(":")
     if (
@@ -127,7 +131,7 @@ def review_for(store, db, row, *, request=None):
     else:
         book, identity = _identity(store, db, row, site, policy)
     text = json.loads(row["item"]).get("text")
-    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000 or sensitive(text, keyword=True):
+    if not public_comment(text):
         raise ValueError("评论可能包含敏感信息，请人工处理")
     ident = row["id"]
     owner = draft_owner(store, row, site, text)
@@ -286,3 +290,6 @@ def reserve(store, db, review, run):
     if _load(store, db, review.ident, review.request).token != review.token:
         raise messages.Conflict(STALE)
     save(store, db, review, "pending", lease=store.lease_token, run_id=run)
+    if review.request is not None:
+        from .inbox_rotation import advance
+        advance(store, db, review)

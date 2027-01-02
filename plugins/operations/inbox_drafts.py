@@ -1,7 +1,6 @@
 """Draft only newly imported public comments under explicit topic and site consent."""
 
 from collections import Counter
-from itertools import islice, zip_longest
 
 from . import messages, scheduled_inboxes, site_reply, site_reply_agent
 from .business_run import active
@@ -55,12 +54,18 @@ def _draft(store, day, ident, request):
 
 def prepare(store, day, version, batches):
     """One turn per new comment. Rotate sites before taking a second comment from one."""
+    from .inbox_rotation import select
+
     if not batches:
         return [], False
+    store.renew()
+    check_running(store, web=True)
+    current, policy = store.policy()
+    if current != version:
+        raise messages.Conflict(site_reply.STALE)
     counts = Counter()
     total = sum(len(batch) for batch in batches)
-    ordered = (entry for group in zip_longest(*batches) for entry in group if entry is not None)
-    for ident, request in islice(ordered, MAX_DRAFTS):
+    for ident, request in select(store, policy, batches, MAX_DRAFTS):
         store.renew()
         check_running(store, web=True)
         try:
