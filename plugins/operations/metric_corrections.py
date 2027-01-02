@@ -55,7 +55,7 @@ def _retire_trial(db, business, item, replaced):
     save(db, business, "experience", item)
 
 
-def retire_advice(store, db, incoming, identity):
+def retire_advice(store, db, incoming, identity, *, previous=None):
     """Run inside the successful metric insert, including operator-reported trials."""
     if not store.workspace:
         return
@@ -66,7 +66,7 @@ def retire_advice(store, db, incoming, identity):
     if not key or not incoming.get("day"):
         return
     from .learning.daily_comparisons import invalidate
-    invalidate(store, db, incoming["day"], key, identity)
+    invalidate(store, db, incoming["day"], key, identity, previous=previous)
     rows = list(_candidates(db, store.scope, incoming["day"]))
     if not rows:
         return
@@ -76,6 +76,8 @@ def retire_advice(store, db, incoming, identity):
         (json.dumps(list(cited)),),
     )
     replaced = {ref for ref, raw in originals if _replaces(json.loads(raw), incoming, key)}
+    if previous is not None:
+        replaced.add(previous["id"])
     retire_citations(store, db, replaced, rows)
 
 

@@ -2,11 +2,11 @@ import { Button, Input } from '@hermes/plugin-sdk'
 import { type ReactNode, useState } from 'react'
 
 import { SampleFields } from './metric-samples'
-import type { Reporting } from './trial-publication'
+import { TrialReading } from './trial-corrections'
+import type { TrialDraft } from './trial-record'
 
 interface Props {
-  review?: Reporting
-  earliest?: string
+  row: TrialDraft
   account: ReactNode
   attribution: Record<string, string>
   change: (action: string, fields: Record<string, string>) => Promise<void>
@@ -21,13 +21,25 @@ const fields = [
   ['definition', '统计口径', 'text']
 ] as const
 
-export function TrialSamples({ review, earliest, account, attribution, change }: Props) {
-  const [sample, setSample] = useState({ name: '', definition: '', unit: '', day: '', value: '', window_hours: '' })
+const blank = { name: '', definition: '', unit: '', day: '', value: '', window_hours: '' }
+
+export function TrialSamples({ row, account, attribution, change }: Props) {
+  const { sampling:review, publication_day:earliest } = row
+  const [sample, setSample] = useState(blank)
   const [surface, setSurface] = useState('')
   const [time, setTime] = useState('')
   const [local, setLocal] = useState(false)
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
   const useLocal = Boolean(local && review && zone !== review.timezone)
+  const dirty = Object.values(sample).some(Boolean) || Boolean(surface)
+  const corrections = row.restored_trial || row.inactive_trial || row.after_handoff ? undefined : review?.corrections
+
+  function clear() {
+    setSample(blank)
+    setTime('')
+    setSurface('')
+    setLocal(false)
+  }
 
   function submit() {
     const readings = { ...sample, ...attribution }
@@ -47,7 +59,14 @@ export function TrialSamples({ review, earliest, account, attribution, change }:
       clock: surface ? clock : '', clock_day: surface ? date : '', clock_zone: surface ? sourceZone : '' })
   }
 
-  return <form className="flex flex-wrap gap-2" onSubmit={e => {
+  const readings = row.measurements?.map(item => <TrialReading disabled={dirty} item={item} key={item.id}
+    submit={data => change('correct_sample', data)} version={corrections?.[item.id]} />)
+
+  if (row.restored_trial) { return <>{readings}<p className="text-sm">迁移的试运营记录 · 仅供核对，未恢复平台授权或试运营计划。请在本主题重新验证网站的搜索和正文读取步骤。</p></> }
+
+  if (row.inactive_trial) { return <>{readings}<p>保留原登记与指标，仅供核对。</p></> }
+
+  return <>{readings}<form className="flex flex-wrap gap-2" onSubmit={e => {
     e.preventDefault()
     void submit()
   }}>
@@ -80,5 +99,7 @@ export function TrialSamples({ review, earliest, account, attribution, change }:
       按本机时区填写采样日期和时刻（{zone}）
     </label>}
     <Button className="self-end" type="submit">登记指标</Button>
-  </form>
+    {dirty && corrections && Object.keys(corrections).length > 0 && <Button className="self-end"
+      onClick={clear} type="button" variant="ghost">清空待登记读数</Button>}
+  </form></>
 }

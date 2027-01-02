@@ -2,8 +2,8 @@ import { Button, Input } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import type { TrialWebCheck } from './article-reader'
-import { type MetricSample, SampleTime } from './metric-samples'
 import { basisWarning, type TrialBasis, TrialBasisReview } from './trial-basis'
+import type { Measurement } from './trial-corrections'
 import { type Reporting, TrialPublication } from './trial-publication'
 import { type DuplicateHandoff, type Handoff, MigratedTrial, OriginalOnly, PendingCopy, TrialReport, WebCheck } from './trial-report'
 import { TrialSamples } from './trial-samples'
@@ -34,18 +34,9 @@ export interface TrialDraft {
   publication_day?: string
   publication_timezone?: string
   reporting?: Reporting
-  sampling?: Reporting
+  sampling?: Reporting & { corrections?: Record<string, string> }
   revision: number
   measurements?: Measurement[]
-}
-interface Measurement extends MetricSample {
-  day: string
-  id: string
-  name: string
-  value: number
-  unit: string
-  definition: string
-  window_hours?: number | null
 }
 interface Props {
   row: TrialDraft
@@ -104,17 +95,8 @@ export function TrialRecord({ row, change }: Props) {
             {row.web_check ? <WebCheck check={row.web_check} /> : <p className="text-xs text-muted-foreground">
               尚未核对网页文字。若该站已学会读取正文，可在本主题搜索并打开这篇作品，预览后核对。
             </p>}
-            {row.measurements?.map(m => (
-              <p key={m.id}>
-                {m.day} · {m.name} {m.value}
-                {m.unit} · {m.definition} · {m.window_hours ? `观察 ${m.window_hours} 小时` : '观察时长未记录'}
-                <SampleTime sample={m} />
-              </p>
-            ))}
-            {row.restored_trial ? <p className="text-sm">迁移的试运营记录 · 仅供核对，未恢复平台授权或试运营计划。请在本主题重新验证网站的搜索和正文读取步骤。</p> :
-              row.inactive_trial ? <p>保留原登记与指标，仅供核对。</p> :
-              <TrialSamples account={accountField} attribution={attribution} change={change} earliest={row.publication_day}
-                key={row.sampling?.version} review={row.sampling} />}
+            <TrialSamples account={accountField} attribution={attribution} change={change}
+              key={row.sampling?.version} row={row} />
           </div>
         ) : row.handoff ? (
           <>

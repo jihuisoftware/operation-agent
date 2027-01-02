@@ -65,7 +65,7 @@ def advance_generation(db, business):
                   ON CONFLICT(kind,owner) DO UPDATE SET version=version+1""", (business,))
 
 
-def _retire_findings(store, db, ids):
+def retire_findings(store, db, ids, reason):
     from .operator_memory import save
 
     scope = store.scope
@@ -80,12 +80,12 @@ def _retire_findings(store, db, ids):
             if not ids.intersection(item.get("metric_ids", [])):
                 continue
             # save() keeps the cited conclusion in version history.
-            item.update(metric_ids=[], conclusion="试运营作品登记有差异，原判断已停用")
+            item.update(metric_ids=[], conclusion=reason)
         else:
             evidence = {r.get("id") for r in item.get("evidence", []) if isinstance(r, dict) and r.get("content_id")}
             if item.get("unverified_metric") or not ids.intersection(evidence):
                 continue
-            item.update(unverified_metric=True, guidance="observe")
+            item.update(unverified_metric=True, guidance="observe", metric_change=reason)
         item["revision"] += 1
         save(db, scope["business_id"], kind, item)
 
@@ -108,7 +108,7 @@ def reconcile(store, db, receipt, check):
                       (receipt["platform"], receipt["content_id"], receipt["publication_key"]))}
     if ids:
         retire_citations(store, db, ids)
-        _retire_findings(store, db, ids)
+        retire_findings(store, db, ids, "试运营作品登记有差异，原判断已停用")
     from .trial_rollback import retire_cache
     retire_cache(store, db)
 

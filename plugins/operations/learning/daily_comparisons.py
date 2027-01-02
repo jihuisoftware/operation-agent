@@ -119,7 +119,7 @@ def _in_strategy_window(db, day):
     return start <= day <= today
 
 
-def invalidate(store, db, day, key, identity):
+def invalidate(store, db, day, key, identity, *, previous=None):
     from ..feedback import samples
     from ..trial_attribution import advance_generation
 
@@ -127,6 +127,9 @@ def invalidate(store, db, day, key, identity):
     if not records and not _in_strategy_window(db, day):
         return
     before, group = Readings(), Readings()
+    if previous is not None:
+        # Explicit corrections archive the old row before recalculating the group.
+        before.add(previous)
     for _, sample in samples(db, day, only=key):
         group.add(sample)
         if sample["id"] != identity:

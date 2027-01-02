@@ -311,7 +311,7 @@ export function OperatorPage({
     setBusy(true)
     setError('')
 
-    const reporting = path === 'trials' && (action === 'report' || action === 'sample')
+    const reporting = path === 'trials' && (action === 'report' || action === 'sample' || action === 'correct_sample')
 
     try {
       if (reporting) {

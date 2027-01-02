@@ -74,14 +74,14 @@ function matches(receipt: PublicationReceipt | SampleReceipt, key: string,
   fields: Record<string, string>, action: string, revision: number) {
   if (receipt?.content_id !== key) { return false }
 
-  if (action === 'sample') { return 'state' in receipt && receipt.state === 'recorded' && receipt.revision === revision + 1 }
+  if (action !== 'report') { return 'state' in receipt && receipt.state === 'recorded' && receipt.revision === revision + 1 }
 
   return 'account_id' in receipt && receipt.account_id === fields.account_id && receipt.url === fields.url &&
     receipt.day === fields.published_day && receipt.publication_timezone && receipt.after_handoff === false
 }
 
 export async function reportPublication(ctx: PluginContext, key: string, revision: number,
-  epoch?: number, topic?: string, fields?: Record<string, string>, action: 'report' | 'sample' = 'report') {
+  epoch?: number, topic?: string, fields?: Record<string, string>, action: 'report' | 'sample' | 'correct_sample' = 'report') {
   if (!topic || epoch === undefined || !fields?.report_version) { throw new Error('请刷新样稿后重新核对') }
   const path = '/operator/trials/' + key
 
@@ -105,7 +105,7 @@ export async function reportPublication(ctx: PluginContext, key: string, revisio
 
   if (status?.state === 'recorded') { return }
 
-  if (action === 'sample') {
+  if (action !== 'report') {
     throw new Error(status?.state === 'conflict' ? '指标回执与本次提交不符，请核对读数，不要重复登记。'
       : '本次指标登记尚未确认，请刷新后核对读数，不要重复登记。')
   }

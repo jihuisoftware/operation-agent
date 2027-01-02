@@ -3,7 +3,7 @@
 import json
 
 from . import portable_handoffs, trial_attribution, trial_basis, trial_handoffs, trial_reports, trial_web_check
-from . import trial_byline, trial_publication, trial_samples
+from . import trial_byline, trial_corrections, trial_publication, trial_samples
 from .business_run import active
 from .policy import now_iso, local_day
 from .store import encoded
@@ -41,7 +41,7 @@ def drafts(store, day=None):
                 if "basis" in flags[key] and not flags[key].get("inactive_trial"):
                     saved = json.loads(raw["receipt"])
                     if not saved.get("after_handoff"):
-                        flags[key]["sampling"] = trial_samples.review(
+                        flags[key]["sampling"] = trial_corrections.review(
                             store, db, key, draft, platform, saved, basis.day, basis.policy["timezone"])
                 continue
             mark = json.loads(raw["handoff"]) if raw["handoff"] else {}
@@ -114,7 +114,7 @@ def _account(draft, receipt, body):
 
 
 def record(store, key, body):
-    if body.get("action") == "sample_status":
+    if body.get("action") in ("sample_status", "correct_sample_status"):
         return trial_samples.status(store, key, body)
     if body.get("action") == "report_status":
         return trial_publication.status(store, key, body)
@@ -141,6 +141,8 @@ def record(store, key, body):
                 receipt["desktop_report"] = trial_publication.digest(store, key, draft, receipt, body)
         elif body.get("action") in ("measure", "sample") and old:
             trial_samples.append(store, db, key, draft, candidate, receipt, body, day, policy["timezone"], account)
+        elif body.get("action") == "correct_sample" and old:
+            trial_corrections.correct(store, db, key, draft, candidate, receipt, body, day, policy["timezone"])
         else:
             raise ValueError("请先登记人工发布，再记录观察指标")
         receipt["revision"] += 1
@@ -148,7 +150,7 @@ def record(store, key, body):
             "INSERT INTO objects VALUES (?,'platform_receipt',?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
             ("receipt:" + key, encoded(receipt), now_iso()),
         )
-    if body["action"] == "sample":
+    if body["action"] in ("sample", "correct_sample"):
         return {"state": "recorded", "content_id": key, "revision": receipt["revision"]}
     return {k: v for k, v in receipt.items() if k != "desktop_report"}
 

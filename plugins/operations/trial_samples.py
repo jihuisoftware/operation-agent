@@ -74,14 +74,19 @@ def _reading(body, day, receipt, observed):
     observed_day = date.fromisoformat(body["day"]).isoformat()
     if not receipt["day"] <= observed_day <= day:
         raise ValueError("请填写登记发布日至今天之间的观察日期")
-    try:
-        value = float(body["value"])
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("请填写有效读数，没有读数时请勿填零") from exc
-    if not isfinite(value) or isinstance(body["value"], bool) or (body["action"] == "sample" and abs(value) >= 2**53):
-        raise ValueError("指标必须是有效数值")
+    value = reading_value(body["value"], bound=body["action"] == "sample")
     return {**fields, **observed, "value": value, "day": observed_day,
             "window_hours": duration(body.get("window_hours"))}
+
+
+def reading_value(raw, *, bound=True):
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("请填写有效读数，没有读数时请勿填零") from exc
+    if not isfinite(value) or isinstance(raw, bool) or (bound and abs(value) >= 2**53):
+        raise ValueError("指标必须是有效数值")
+    return value
 
 
 def _metric_id(key, sample):
@@ -99,7 +104,17 @@ def _request_key(store, body):
 
 
 def _proof(key, draft, receipt, body, metric):
-    return identity(key, draft, _publication(receipt), body["report_version"], [metric.get(k) for k in READING])
+    digest = identity(key, draft, _publication(receipt), body["report_version"], [metric.get(k) for k in READING])
+    if body["action"] in ("correct_sample", "correct_sample_status"):
+        return identity("trial-correction", digest)
+    return digest
+
+
+def remember(store, db, key, draft, receipt, body, metric, ident):
+    proof = {"metric": ident, "digest": _proof(key, draft, receipt, body, metric)}
+    if not db.execute("INSERT OR IGNORE INTO objects VALUES (?,'trial_sample_receipt',?,?)",
+                      (_request_key(store, body), encoded(proof), now_iso())).rowcount:
+        raise ValueError("本次指标登记已有回执，请刷新后核对")
 
 
 def append(store, db, key, draft, candidate, receipt, body, today, zone, account):
@@ -124,10 +139,7 @@ def append(store, db, key, draft, candidate, receipt, body, today, zone, account
                       (ident, encoded(metric), now_iso())).rowcount:
         raise ValueError("同一稿件已有该口径、时长和采样时刻的记录")
     if dated:
-        proof = {"metric": ident, "digest": _proof(key, draft, receipt, body, metric)}
-        if not db.execute("INSERT OR IGNORE INTO objects VALUES (?,'trial_sample_receipt',?,?)",
-                          (_request_key(store, body), encoded(proof), now_iso())).rowcount:
-            raise ValueError("本次指标登记已有回执，请刷新后核对")
+        remember(store, db, key, draft, receipt, body, metric, ident)
     retire_advice(store, db, metric, ident)
     receipt["measurements"].append({**sample, "id": ident})
 
