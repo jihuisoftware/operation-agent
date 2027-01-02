@@ -31,12 +31,12 @@ def binding(store, db, site):
 
     slot = store.scope["account"]
     if site == "weibo":
-        identity = site_notifications.login_identity(db, slot, site)
+        identity = site_notifications.login_identity(db, slot, site, require_current=True)
         origin = "https://weibo.com"
         if not re.fullmatch("[0-9]{1,24}", identity):
             raise ValueError("请先核实微博账号")
     else:
-        scope = site_notifications.binding(store, db, site)
+        scope = site_notifications.binding(store, db, site, require_current=True)
         identity, origin = scope["identity"], scope["origin"]
     if not re.fullmatch(r"[\w.@-]{1,128}", identity):
         raise ValueError("请先核实站内账号标识")
@@ -49,7 +49,7 @@ def names_for(store, db):
     return {**NAMES, **{site: page["name"] for site, page in login_status.manual_sites(store, db).items()}}
 
 
-def options(store, db):
+def options(store, db, *, issues=None):
     if not store.workspace or not active(store, db) or web_control.scope_account(store, db) != store.scope["account"]:
         return []
     names = names_for(store, db)
@@ -59,6 +59,10 @@ def options(store, db):
             continue
         try:
             entry = binding(store, db, site)
+        except site_notifications.IdentityIssue as exc:
+            if issues is not None:
+                issues[site] = {"name": name, "reason": exc.reason}
+            continue
         except ValueError:
             continue
         rows.append({"name": name, **entry})

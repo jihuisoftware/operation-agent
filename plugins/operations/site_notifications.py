@@ -35,7 +35,7 @@ def validate_selection(db, platforms):
     return extra <= known and all(site_id(key) for key in extra)
 
 
-def binding(store, db, site):
+def binding(store, db, site, *, require_current=False):
     if not store.workspace or not site_id(site) or not active(store, db):
         raise ValueError("请选择当前业务中已登录的平台")
     slot = web_control.scope_account(store, db)
@@ -48,20 +48,51 @@ def binding(store, db, site):
         if not page:
             raise ValueError("该平台已移除或需重新确认首页")
         name, url = page["name"], page["url"]
-    return {"name": name, "origin": "https://" + urlsplit(url).netloc, "identity": login_identity(db, slot, site)}
+    return {"name": name, "origin": "https://" + urlsplit(url).netloc,
+            "identity": login_identity(db, slot, site, require_current=require_current)}
 
 
-def login_identity(db, slot, site):
+class IdentityIssue(ValueError):
+    explanations = {
+        "unknown": "当前登录身份未确认，请重新检查登录",
+        "logged_out": "账号已退出，请登录原账号",
+        "verification": "请先在运营平台完成安全验证",
+        "unstable": "未识别到稳定的站内账号标识，不能只凭昵称定时收件",
+    }
+
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__(self.explanations[reason])
+
+
+def _confirmed(record, evidence):
+    from .platform_checks import stable_author
+
+    state = record.get("state")
+    if state in ("verification", "logged_out"):
+        raise IdentityIssue(state)
+    if (state != "logged_in" or evidence.get("state") != "logged_in"
+            or record.get("account_id") != evidence.get("account_id")):
+        raise IdentityIssue("unknown")
+    if not stable_author(record.get("account_id")):
+        raise IdentityIssue("unstable")
+
+
+def login_identity(db, slot, site, *, require_current=False):
     row = db.execute("SELECT record,evidence FROM directory.account_logins WHERE account_id=? AND platform=?",
                      (slot, site)).fetchone()
     evidence = json.loads(row["evidence"]) if row and row["evidence"] else {}
-    if evidence.get("state") != "logged_in" or json.loads(row["record"])["state"] == "verification":
-        raise ValueError("请先在「运营平台」登录并完成安全验证")
-    identity = evidence.get("account_id", "")
     selected = db.execute("SELECT data FROM directory.preferences WHERE id='pull_platforms'").fetchone()
     if not selected or site not in json.loads(selected[0]):
         raise ValueError("请先在「接收平台通知」中勾选该平台")
-    return identity
+    record = json.loads(row["record"]) if row else {}
+    # A manual read can recheck the last known identity in the guest. A
+    # standing grant must not start work on an inconclusive observation.
+    if require_current:
+        _confirmed(record, evidence)
+    elif evidence.get("state") != "logged_in" or record.get("state") == "verification":
+        raise ValueError("请先在「运营平台」登录并完成安全验证")
+    return evidence.get("account_id", "")
 
 
 def verify(store, db, site, version, account):

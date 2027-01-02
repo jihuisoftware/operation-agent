@@ -64,8 +64,9 @@ def report(store):
             raise ValueError("请切回当前业务与账号后刷新")
         policy = stored_policy(json.loads(db.execute("SELECT data FROM settings WHERE id=1").fetchone()[0]))
         names = scheduled_inboxes.names_for(store, db)
-        authorized = {row["site"]: row["binding"] for row in scheduled_inboxes.options(store, db)}
-        stamps = {site: binding(store, db, site) for site in names}
+        issues = {}
+        authorized = {row["site"]: row["binding"] for row in scheduled_inboxes.options(store, db, issues=issues)}
+        stamps = {site: None if site in issues else binding(store, db, site) for site in names}
         latest = {site: {} for site in names}
         for event, receipt in web_activity.history(db):
             site = event["site"]
@@ -75,6 +76,7 @@ def report(store):
             dict(site=site, name=name, verified_account=bool(stamps[site]),
                  distribution=bool(policy["web_distribution"] and site != "xiaohongshu"),
                  inbox=_inbox(policy, site, authorized), drafts=site in policy["inbox_drafts"],
+                 inbox_issue=issues.get(site, {}).get("reason"),
                  receipts=list(latest[site].values()))
             for site, name in names.items()
         ]

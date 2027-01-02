@@ -11,9 +11,22 @@ export interface InboxOption {
   binding: string
 }
 
+export const identityHints = {
+  unknown: '登录身份未确认，请在运营平台重新检查登录',
+  verification: '请在运营平台完成安全验证，再检查登录',
+  logged_out: '账号已退出，请重新登录原账号',
+  unstable: '只能识别昵称或临时标识，需核实稳定的站内账号'
+}
+
+export interface InboxIssue {
+  name: string
+  reason: keyof typeof identityHints
+}
+
 interface Props {
   policy: Policy
   options?: InboxOption[]
+  issues?: Record<string, InboxIssue>
   change: (policy: Policy) => void
 }
 
@@ -21,9 +34,21 @@ export function inboxName(site: string) {
   return LOGIN_PAGES.find(page => page.id === site)?.name ?? '自定义网站 ' + site.slice(-6)
 }
 
-export function ScheduledInboxes({ policy, options, change }: Props) {
+function identityLabel(row: InboxOption | undefined, issue: InboxIssue | undefined, stale: boolean) {
+  if (issue) {
+    const status = stale ? '定时收件已暂停' : '暂不能开启定时收件'
+
+    return ' · ' + status + ' · ' + identityHints[issue.reason]
+  }
+
+  if (stale) {return ' · 原账号不可用，请取消后重新核对'}
+
+  return row ? ' · ' + row.identity : ''
+}
+
+export function ScheduledInboxes({ policy, options, issues = {}, change }: Props) {
   const selected = policy.scheduled_inboxes ?? {}
-  const sites = new Set([...Object.keys(selected), ...(options ?? []).map(row => row.site)])
+  const sites = new Set([...Object.keys(selected), ...(options ?? []).map(row => row.site), ...Object.keys(issues)])
 
   if (!options || (!policy.modules.dm && !Object.keys(selected).length)) {
     return null
@@ -56,9 +81,12 @@ export function ScheduledInboxes({ policy, options, change }: Props) {
       {!policy.modules.dm && <p>「收到通知处理」已关闭，定时收件暂停。</p>}
       {Array.from(sites, site => {
         const row = options.find(item => item.site === site)
+        const issue = issues[site]
+        const name = row?.name ?? issue?.name ?? inboxName(site)
         const checked = Boolean(selected[site])
         const stale = checked && selected[site] !== row?.binding
-        const disabled = site === 'weibo' && !policy.notification_platforms?.includes(site)
+        const needsWeibo = site === 'weibo' && !policy.notification_platforms?.includes(site)
+        const disabled = needsWeibo || !!issue
 
         return (
           <div className="space-y-1" key={site}>
@@ -69,9 +97,9 @@ export function ScheduledInboxes({ policy, options, change }: Props) {
                 onCheckedChange={value => toggle(site, value === true ? row?.binding : undefined)}
               />
               <span>
-                {row?.name ?? inboxName(site)}
-                {stale ? ' · 原账号不可用，请取消后重新核对' : row && ' · ' + row.identity}
-                {disabled && ' · 需先开启微博通知'}
+                {name}
+                {identityLabel(row, issue, stale)}
+                {needsWeibo && ' · 需先开启微博通知'}
                 {site === 'bilibili' && ' · 不含新增关注'}
               </span>
             </label>
@@ -79,7 +107,7 @@ export function ScheduledInboxes({ policy, options, change }: Props) {
               <DraftConsent
                 change={change}
                 disabled={stale || disabled}
-                name={row?.name ?? inboxName(site)}
+                name={name}
                 policy={policy}
                 site={site}
               />
@@ -123,6 +151,7 @@ function DraftConsent({ site, name, disabled, policy, change }: ConsentProps) {
         }
       />
       自动拟回复草稿{!canReceive && ' · 需开启接收评论'}
+      {disabled && checked && ' · 已暂停拟稿'}
     </label>
   )
 }

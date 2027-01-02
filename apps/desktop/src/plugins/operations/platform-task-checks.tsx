@@ -1,6 +1,7 @@
 import { Button, type CronBlueprintOwner, host, type PluginContext } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
+import { identityHints } from './scheduled-inboxes'
 import { taskName, taskResult, type WebReceipt } from './web-automation/activity-labels'
 import { type OperationScope, scopeKey, scopePath } from './workspace-state'
 
@@ -24,6 +25,7 @@ interface Platform {
   verified_account: boolean
   distribution: boolean
   inbox: keyof typeof inbox
+  inbox_issue?: keyof typeof identityHints
   drafts: boolean
   receipts: WebReceipt[]
 }
@@ -52,13 +54,14 @@ function Site({ row, scope }: { row: Platform; scope: OperationScope }) {
       </div>
       <p className="text-xs text-muted-foreground">
         {inbox[row.inbox]}
-        {row.drafts && ' · 已选自动拟稿'} ·{' '}
+        {row.drafts && (row.inbox === 'selected' ? ' · 已选自动拟稿' : ' · 自动拟稿已暂停')} ·{' '}
         {row.site === 'xiaohongshu'
           ? '小红书发布单独审核'
           : row.distribution
             ? '跨平台分发已开启，逐稿批准'
             : '跨平台分发未开启'}
       </p>
+      {row.inbox_issue && <p className="text-xs">{identityHints[row.inbox_issue]}</p>}
       {row.receipts.length === 0 && <p className="text-xs text-muted-foreground">本次登录暂无匹配的任务记录</p>}
       {row.receipts.map(receipt => (
         <div className="flex flex-wrap items-baseline gap-x-2 text-xs" key={receipt.intent}>

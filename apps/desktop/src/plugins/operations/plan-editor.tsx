@@ -312,7 +312,8 @@ function DailyOptions({ ctx, owner, scope, first, editor, policy }: DailyOptions
     <>
       <fieldset className="min-w-0 space-y-4" disabled={editor.busy}>
         <legend className="sr-only">工作方式与权限</legend>
-        <OperationFields change={change} inboxes={editor.catalog?.inbox_options} policy={policy} />
+        <OperationFields change={change} inboxes={editor.catalog?.inbox_options}
+          inboxIssues={editor.catalog?.inbox_issues} policy={policy} />
       </fieldset>
       <div>
         <PlanSection

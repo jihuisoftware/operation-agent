@@ -126,8 +126,9 @@ export function PlanForm({
   )
 }
 
-export function OperationFields({ policy, change, inboxes }: Pick<Props, 'policy' | 'change'> & {
+export function OperationFields({ policy, change, inboxes, inboxIssues }: Pick<Props, 'policy' | 'change'> & {
   inboxes?: BlueprintCatalog['inbox_options']
+  inboxIssues?: BlueprintCatalog['inbox_issues']
 }) {
   return (
     <>
@@ -213,7 +214,7 @@ export function OperationFields({ policy, change, inboxes }: Pick<Props, 'policy
           允许跨平台分发，在作品页逐稿批准，共用每日发布额度
         </label>
         <ReceivePermissions change={change} policy={policy} />
-        <ScheduledInboxes change={change} options={inboxes} policy={policy} />
+        <ScheduledInboxes change={change} issues={inboxIssues} options={inboxes} policy={policy} />
         <div className="flex flex-wrap gap-4">
           {Object.entries(actionLabels)
             .filter(
