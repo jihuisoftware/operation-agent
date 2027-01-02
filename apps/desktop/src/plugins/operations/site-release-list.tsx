@@ -9,6 +9,7 @@ export interface Release {
   name: string
   account_id: string
   state: string
+  timeout?: 'pickup' | 'send' | 'check'
   at: string
   checked_at?: string
   next_check?: string
@@ -48,6 +49,7 @@ export function Releases({ items, busy, readOnly, submit }: Props) {
     <section aria-label="分发记录" className="space-y-3">
       {items.map(row => {
         const act = (action: string) => submit(row, action)
+        const unclaimed = row.state === 'blocked' && row.timeout === 'pickup'
 
         return (
           <div className="space-y-1 border-b pb-2" key={row.id}>
@@ -57,9 +59,9 @@ export function Releases({ items, busy, readOnly, submit }: Props) {
                 {row.name} · {row.account_id}
               </span>
               <span className="text-sm">{states[row.state]}</span>
-              {!readOnly && ['scheduled', 'queued', 'running'].includes(row.state) && (
+              {!readOnly && (unclaimed || ['scheduled', 'queued', 'running'].includes(row.state)) && (
                 <Button disabled={busy} onClick={() => act('cancel')} size="sm" variant="outline">
-                  取消分发
+                  {unclaimed ? '结束未领取任务' : '取消分发'}
                 </Button>
               )}
               {!readOnly && ['unknown', 'published'].includes(row.state) && (

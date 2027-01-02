@@ -53,17 +53,28 @@ def _permit(db, command, operation):
     )
 
 
-def _state(db, row):
+def progress(db, row):
+    """Project an elapsed command before the worker's next sweep, without writing on GET."""
     if not row.get("command"):
-        return row["state"]
+        return {"state": row["state"]}
     current = db.execute(
-        "SELECT state,expires FROM commands WHERE id=?", (row["command"],)
+        "SELECT state,expires,worker FROM commands WHERE id=? AND kind='site_publish'", (row["command"],)
     ).fetchone()
-    if current and current[0] in ("queued", "running") and current[1] > time.time():
-        return "checking" if row["checking"] else current[0]
+    if current and current["state"] in ("queued", "running"):
+        if current["expires"] > time.time():
+            return {"state": "checking" if row["checking"] else current["state"]}
+        if row["checking"]:
+            if row.get("url"):
+                return dict(state="published", timeout="check", detail="公开数据读取超时，保留上次核对记录")
+            return dict(state="unknown", timeout="check", detail="只读核对超时，原发布结果仍未确认，勿重发")
+        if (current["state"] == "queued" and current["worker"] is None
+                and not _permit(db, row["command"], "site.publish")):
+            return dict(state="blocked", timeout="pickup", detail="等待领取超时，网页尚未执行。可结束此任务后重新核对")
+        # Expiry of a claimed write is uncertain even if only the upload was observed.
+        return dict(state="unknown", timeout="send", detail="网页领取后超时，请只读核对原作品，勿重复发布")
     if row["checking"]:
-        return "published" if row.get("url") else "unknown"
-    return "unknown" if _permit(db, row["command"], "site.publish") else "blocked"
+        return {"state": "published" if row.get("url") else "unknown"}
+    return {"state": "unknown" if _permit(db, row["command"], "site.publish") else "blocked"}
 
 
 def _entries(db, identity):
@@ -73,7 +84,7 @@ def _entries(db, identity):
         (KIND, identity),
     ):
         row = json.loads(data)
-        row["state"] = _state(db, row)
+        row.update(progress(db, row))
         yield row
 
 
@@ -88,6 +99,7 @@ def _public(row):
             "at",
             "revision",
             "state",
+            "timeout",
             "detail",
             "url",
             "counts",
@@ -356,16 +368,17 @@ def _approve(store, db, identity, body, now, video):
 
 
 def _cancel(db, row):
-    if _state(db, row) not in ("scheduled", "queued", "running") or _permit(
-        db, row.get("command"), "site.publish"
-    ):
+    status = progress(db, row)
+    cancellable = status["state"] in ("scheduled", "queued", "running") or status.get("timeout") == "pickup"
+    if not cancellable or _permit(db, row.get("command"), "site.publish"):
         raise ValueError("已进入提交或任务已结束，只能核对结果")
     if command := row.pop("command", None):
         db.execute(
             "UPDATE commands SET state='cancelled' WHERE id=? AND state='queued'",
             (command,),
         )
-    row.update(state="cancelled", detail="已取消后续发布，网站可能保留已上传的草稿")
+    detail = "已结束未领取的分发，网页未执行" if status.get("timeout") == "pickup" else "已取消后续发布，网站可能保留已上传的草稿"
+    row.update(state="cancelled", detail=detail)
     save(db, row)
     release_clip(db, row)
 
@@ -378,6 +391,24 @@ def release_clip(db, row):
             AND json_extract(data,'$.state') IN ('scheduled','queued'))""",
             (row["video"],),
         )
+
+
+def _manual_check(store, db, row, now):
+    from .command_interruptions import expire
+
+    status = progress(db, row)
+    if status["state"] not in ("unknown", "published"):
+        raise ValueError(STALE)
+    if status.get("timeout"):
+        # Replacing the pointer first would orphan the original lease and
+        # prevent a timed-out sample from advancing to its next window.
+        expire(store, db, command_id=row["command"])
+        settled = load(db, row["id"])
+        if (settled["revision"] != row["revision"] + 1 or settled.get("command")
+                or settled["state"] not in ("unknown", "published")):
+            raise ValueError(STALE)
+        row = settled
+    _enqueue(store, db, row, now, checking=True)
 
 
 def change(store, identity, body):
@@ -411,8 +442,8 @@ def change(store, identity, body):
                 site_tracking.withdraw(db, row, recheck=True)
                 row["detail"] = "已停止自动核对，请只读核对原作品，勿重发"
                 save(db, row)
-            elif action == "check" and _state(db, row) in ("unknown", "published"):
-                _enqueue(store, db, row, now, checking=True)
+            elif action == "check":
+                _manual_check(store, db, row, now)
             else:
                 raise ValueError(STALE)
     return catalog(store, identity)
@@ -474,10 +505,8 @@ def verify(store, db, command, payload):
         raise ValueError(STALE)
     if row["site"] != payload.get("platform") or row["slot"] != store.scope["account"]:
         raise ValueError(STALE)
-    if payload.get("reconcile") and not row.get("reconcile_at"):
-        raise ValueError("自动核对已停止")
-    if payload.get("sampling") and not row.get("track"):
-        raise ValueError("定时采样已停止")
+    if row["checking"]:
+        site_tracking.verify_window(store, db, row, payload, datetime.now(UTC))
     if (
         not row["checking"]
         and time.time() >= (instant(row["at"]) + SCHEDULE_GRACE).timestamp()

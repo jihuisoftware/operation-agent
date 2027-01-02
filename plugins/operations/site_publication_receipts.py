@@ -1,7 +1,6 @@
 """Match author, stable public address, manuscript and ordered media before recording a post."""
 
 import json
-from datetime import timedelta
 import re
 from urllib.parse import urlsplit
 
@@ -183,10 +182,9 @@ def accept(store, db, command, result):
         if row.get("auto_check") and _permit(db, command["id"], "site.publish"):
             from .metric_samples import instant
 
-            row["reconcile_at"] = (
-                instant(now_iso()) + timedelta(minutes=1)
-            ).isoformat()
-            row["detail"] = "未收到完整回执，约一分钟后只读核对一次，勿重发"
+            from .site_tracking import schedule_recheck
+
+            schedule_recheck(store, db, row, instant(now_iso()))
     else:
         row.update(
             state="blocked", detail=result.get("error") or "未提交，请核对原任务"

@@ -3,7 +3,7 @@
 import json
 
 from .business_run import active
-from .site_publications import KIND, _public, _state
+from .site_publications import KIND, _public, progress
 from .web_control import scope_account
 
 GROUP = {
@@ -35,14 +35,14 @@ def _index(db, site, status):
         names.setdefault(raw["site"], raw["name"])
         if site and site != raw["site"]:
             continue
-        state = _state(db, dict(raw))
-        group = GROUP.get(state, "attention")
+        view = progress(db, dict(raw))
+        group = GROUP.get(view["state"], "attention")
         counts["all"] += 1
         counts[group] += 1
         if group == "pending" or raw["reconcile_at"] or raw["next_check"]:
             waiting = True
         if status in ("all", group):
-            matching.append((raw["id"], state))
+            matching.append((raw["id"], view))
     return names, counts, matching, waiting
 
 
@@ -66,7 +66,7 @@ def listing(store, *, status="all", site="", page=1):
             (KIND, json.dumps(list(keys))),
         )
         items = [
-            {**_public(json.loads(raw)), "state": keys[ident]} for ident, raw in records
+            {**_public(json.loads(raw)), **keys[ident]} for ident, raw in records
         ]
         manage = (
             active(store, db) and scope_account(store, db) == store.scope["account"]

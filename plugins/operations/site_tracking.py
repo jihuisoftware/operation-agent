@@ -1,9 +1,12 @@
 """One optional recovery read and two optional samples, without publication rights."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from .metric_samples import instant
 from .policy import local_day
+
+READ_GRACE = timedelta(minutes=30)
+RECHECK_STOPPED = "原核对条件已变化或超时，请只读核对原作品，勿重发"
 
 # Updating a plan also cancels pending uploads via the normal command lifecycle.
 # Expired approvals must not keep raw clips in the topic database.
@@ -55,7 +58,7 @@ def next_sample(row, now, *, completed=0):
     start = instant(row["first_seen"])
     for hours in (1, 24):
         due = start + timedelta(hours=hours)
-        if hours > completed and now <= due + timedelta(minutes=30):
+        if hours > completed and now <= due + READ_GRACE:
             row.update(next_check=due.isoformat(), next_hours=hours)
             return
     stop(row)
@@ -70,6 +73,50 @@ def stop(row):
 def stop_recheck(row):
     row["auto_check"] = False
     row.pop("reconcile_at", None)
+
+
+def _recovery_time(store, db, row, now):
+    from .web_control import revision
+
+    # Read the issuing command, including for releases saved by earlier clients.
+    # A scheduled publication acquires this binding when it actually enters the queue.
+    original = db.execute(
+        """SELECT expires,coalesce(json_extract(payload,'$.web_revision'),0)
+           FROM commands WHERE id=? AND kind='site_publish'
+             AND json_extract(payload,'$.site_release')=? AND json_extract(payload,'$.verify_only')=0""",
+        (row.get("attempt"), row["id"]),
+    ).fetchone()
+    if not original or original[1] != revision(store, db):
+        return None
+    # A delayed expiry sweep after sleep cannot grant a new half-hour window.
+    due_at = min(now, datetime.fromtimestamp(original[0], UTC)) + timedelta(minutes=1)
+    return due_at if now - due_at <= READ_GRACE else None
+
+
+def schedule_recheck(store, db, row, now):
+    due_at = _recovery_time(store, db, row, now)
+    if due_at is None:
+        stop_recheck(row)
+        row["detail"] = RECHECK_STOPPED
+        return
+    row["reconcile_at"] = due_at.isoformat()
+    row["detail"] = "未收到完整回执，约一分钟后只读核对一次，勿重发"
+
+
+def verify_window(store, db, row, payload, now):
+    """Queueing near the deadline does not extend the authorized browser read."""
+    if payload.get("reconcile"):
+        when = instant(row.get("reconcile_at"))
+        if not row.get("auto_check") or _recovery_time(store, db, row, now) is None:
+            raise ValueError(RECHECK_STOPPED)
+    elif payload.get("sampling"):
+        when = instant(row.get("next_check"))
+        if not row.get("track") or row.get("next_hours") != payload["sampling"]:
+            raise ValueError("定时采样已停止")
+    else:
+        return
+    if not when or now > when + READ_GRACE:
+        raise ValueError("本次自动读取已超时，请手动核对原作品")
 
 
 def withdraw(db, row, *, recheck=False):
@@ -140,13 +187,18 @@ def due(store, db, now):
         or block_reason(db)
     ):
         return False
-    if now - instant(when) > timedelta(minutes=30):
+    if now - instant(when) > READ_GRACE:
         if recovery:
             stop_recheck(row)
             row["detail"] = "已错过自动核对时间，请只读核对原作品，勿重发"
         else:
             row["detail"] = "已错过公开计数采样时间，保留上次读数"
             next_sample(row, now, completed=row["next_hours"])
+        save(db, row)
+        return True
+    if recovery and _recovery_time(store, db, row, now) is None:
+        stop_recheck(row)
+        row["detail"] = RECHECK_STOPPED
         save(db, row)
         return True
     if not _eligible(store, db, row, now):
