@@ -77,6 +77,8 @@
 
 [单条网页回复](site_delivery.py)需要再次明确批准，独立于定时收件和拟稿。只接受已核实的原生编号、独立评论正文和站内账号。复用 `message_review` 的扣额、终端、许可与提交日志，使用独立来源 `site_reply`。旧端未声明 `site_reply_protocol: 1` 时不领取。结果不明时只允许核对，不自动重发。
 
+[本机批准回执](site_reply_receipts.py)随单条回复的发送指令、消息状态与扣额一起提交。只有可批准的原消息提供 `approval_receipt`。断线时，原窗口只用核对编号读取 `GET /messages/{identity}/approval-status`，不上传评论、回复正文或发送授权。结果只说明本机是否记录了这次批准。后续网页核对沿用原批准，新的人工批准会替代可匹配的旧记录。旧记录缺少摘要时不推测。测试环境运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/site_reply_approval_rollback.py` 核对版本交替和只读回执。
+
 ## 可配置模型预算
 
 [跨批次比较](run_comparison.py)复用[批次归属](run_groups.py)和用量台账。私有 `GET /runs/{identity}/comparison` 需要业务与主题参数，`baseline` 只能选择本页较早的同类步骤，`before` 指向上一页末项。按该步骤首次入库顺序分页，重试和恢复合并回原批次，定时计划按运营日和计划版本归组。读取两批的任务、模型事件和预算回执时使用同一个主题数据库快照，另一次只读查询核对配置内的底层用量。比较接口只返回模型与服务商是否相同，不回传它们的名称。

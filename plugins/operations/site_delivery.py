@@ -87,15 +87,23 @@ def _scope(store, db, row, *, writing):
     }
 
 
-def _enqueue(store, db, row, text, verify, *, original=None):
+def _enqueue(store, db, row, *, review=None, original=None):
+    verify = review is None
+    text = original["proposal"]["reply"] if verify else review.draft["text"]
     policy, payload = _scope(store, db, row, writing=not verify)
     if original and any(original[k] != payload[k] for k in ("site_delivery", "platform", "account_id", "origin", "target")):
         raise messages.Conflict(STALE)
     payload.update(verify_only=verify, previously_verified={}, proposal={"actions": ["reply"], "reply": text})
     command = message_review.enqueue(store, db, row, payload, policy, uuid4().hex)
-    message_review.update(store, db, row, "review_queued", {
-        "event": "site_verify" if verify else "site_send", "command": command,
-    }, "等待只读核对" if verify else "已批准单条回复，等待网页执行")
+    event = {"event": "site_verify" if verify else "site_send", "command": command}
+    if not verify:
+        from . import site_reply_receipts
+
+        event["approval_proof"] = site_reply_receipts.proof(
+            store, row, site_reply_receipts.handle(review), command, payload
+        )
+    message_review.update(store, db, row, "review_queued", event,
+                          "等待只读核对" if verify else "已批准单条回复，等待网页执行")
     return {"ok": True}
 
 
@@ -103,7 +111,7 @@ def send(store, db, review, body):
     row = messages.lookup(store, db, review.ident, account_view=True)
     if body["confirmed"] is not True or not can_send(row, review):
         raise messages.Conflict(STALE)
-    return _enqueue(store, db, row, review.draft["text"], False)
+    return _enqueue(store, db, row, review=review)
 
 
 def _latest(db, row):
@@ -192,7 +200,7 @@ def recheck(store, ident, body):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         row, prior = _recover(store, db, ident, body, "unknown")
-        return _enqueue(store, db, row, prior["proposal"]["reply"], True, original=prior)
+        return _enqueue(store, db, row, original=prior)
 
 
 def verify_command(store, db, command, payload):

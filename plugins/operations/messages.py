@@ -342,6 +342,8 @@ def listing(store, kind="", state="", before=0, *, account_view=False, platform=
 def _history(row):
     events = json.loads(row["history"])
     for event in events:
+        if event.get("event") == "site_send":
+            event.pop("approval_proof", None)
         if event.get("event") == "phone_edited":
             event.pop("binding", None)
         if event.get("event") == "phone_preview":

@@ -170,7 +170,10 @@ def offer(store, db, row):
         if blocked := web_control.block_reason(db):
             result["send_blocked"] = blocked
         else:
+            from .site_reply_receipts import handle as receipt_handle
+
             result["can_send"] = True
+            result["approval_receipt"] = receipt_handle(current)
     custom = current.book[2].startswith("manual-")
     if current.state == "reviewed" and custom:
         result["can_report"] = True

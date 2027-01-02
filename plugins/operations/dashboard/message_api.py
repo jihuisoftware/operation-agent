@@ -52,6 +52,13 @@ def withdraw_answer(body: dict):
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.get("/{identity}/approval-status")
+def reply_approval_status(identity: str, receipt: str):
+    from ..site_reply_receipts import status
+
+    return checked_resource(lambda: status(Store(), identity, receipt))
+
+
 @router.get("/{identity:path}")
 def detail(identity: str):
     def notification():

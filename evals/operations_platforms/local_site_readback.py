@@ -43,7 +43,7 @@ def check_only(store, row):
     return command["id"]
 
 
-def queue_reply(store, native="original"):
+def reviewed_reply(store, native="original"):
     from plugins.operations import messages, site_notifications, site_reply
     from plugins.operations.dashboard.workspace_api import save_pull_platforms
     from plugins.operations.policy import local_day
@@ -66,11 +66,19 @@ def queue_reply(store, native="original"):
         db.execute("BEGIN IMMEDIATE")
         review = site_reply.review_for(store, db, messages.lookup(store, db, key))
         site_reply.save(store, db, review, "suggested", text="合成草稿")
-    for operation, fields in [("site_review", {"text": REPLY}), ("site_send", {"confirmed": True})]:
-        row = messages.detail(store, key, account_view=True)
-        site_reply.handle(store, key, dict(operation=operation, revision=row["revision"],
-                                           review=row["site_reply"]["review"], **fields))
-    return key
+    row = messages.detail(store, key, account_view=True)
+    site_reply.handle(store, key, dict(operation="site_review", revision=row["revision"],
+                                       review=row["site_reply"]["review"], text=REPLY))
+    return messages.detail(store, key, account_view=True)
+
+
+def queue_reply(store, native="original"):
+    from plugins.operations import site_reply
+
+    row = reviewed_reply(store, native)
+    site_reply.handle(store, row["id"], dict(operation="site_send", revision=row["revision"],
+                                            review=row["site_reply"]["review"], confirmed=True))
+    return row["id"]
 
 
 def seed(store):

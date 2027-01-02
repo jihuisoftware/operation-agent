@@ -19,6 +19,7 @@ import { type AnswerOffer, type AnswerOperation, LocalReplies, RememberAnswer } 
 import { SendSiteReply } from './site-delivery-panel'
 import type {SiteObservation} from './site-observation'
 import { CheckAttempt, type CheckOperation, ReportAttempt } from './site-reply-checks'
+import { SiteReplyReceipt } from './site-reply-receipt'
 
 export interface SiteReplyOffer {
   observation?:SiteObservation|null
@@ -27,6 +28,7 @@ export interface SiteReplyOffer {
   state: 'available' | 'pending' | 'suggested' | 'question' | 'reviewed' | 'unavailable' | 'checking'
   reported_at?:string
   can_send?: boolean
+  approval_receipt?: string
   send_blocked?: string
   can_report?:boolean
   review?: string
@@ -176,6 +178,7 @@ function Editor({ link, offer, busy, review, copy, onCopyError, comment, save, d
 }
 
 function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
+  const [approval, setApproval] = useState<{ receipt: string; acknowledged: boolean }>()
   const [error, setError] = useState('')
   const [reloadLabel, setReloadLabel] = useState('重新查看拟稿')
   const [saving, setSaving] = useState(false)
@@ -193,6 +196,7 @@ function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
     }
 
     const request = new AbortController()
+    const receipt = operation === 'site_send' ? offer.approval_receipt : undefined
     pending.current = request
     setSaving(true)
 
@@ -204,10 +208,17 @@ function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
       })
 
       if (!request.signal.aborted) {
+        if (receipt) {setApproval({ receipt, acknowledged: true })}
         refresh()
       }
     } catch {
       if (!request.signal.aborted) {
+        if (receipt) {
+          setApproval({ receipt, acknowledged: false })
+
+          return
+        }
+
         const check = operation === 'site_send' || operation === 'site_attempt' || operation === 'site_conclude'
         setReloadLabel(check?'重新读取核对进度':'重新查看拟稿')
         setError(check?'登记结果未确认，请重新查看核对进度，勿重复提交。':'拟稿结果未确认，请重新查看原消息。不会自动重试。')
@@ -234,7 +245,7 @@ function useActions({ ctx, id, revision, offer, busy, refresh }: Props) {
     return result.text
   }
 
-  return { error, setError, saving, save, copy,reloadLabel }
+  return { error, setError, saving, save, copy, reloadLabel, approval }
 }
 
 function ReplyBody({offer,comment,busy,id,site,actions,destination}: Props & {actions:ReturnType<typeof useActions>}){
@@ -269,6 +280,10 @@ export function SiteReply(props: Props) {
   const actions=useActions(props)
   const { error, setError, saving, save } = actions
   const { state, review } = offer
+
+  if (actions.approval) {
+    return <SiteReplyReceipt {...actions.approval} ctx={props.ctx} id={props.id} refresh={refresh} />
+  }
 
   if (state === 'unavailable') {
     return <p className="text-sm text-muted-foreground">暂不能拟稿 · {offer.reason}</p>
