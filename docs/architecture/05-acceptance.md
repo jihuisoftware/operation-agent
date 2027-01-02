@@ -680,6 +680,19 @@ T05、T07、T08 新增[手机操作的确认范围](../../plugins/operations/pho
 
 [交接回归](../../tests/scripts/test_local_preview.py)覆盖缺少基线、接收后创建独立工作树、未跟踪文件排除、旧目录保护、构建后产品发生变化、内外提交不一致、非干净构建和安装文件被替换。生成和接收演练不启动桌面端或网页，不作为其他设备实测。
 
+### v0.5.0 网页回复核对与回执重传
+
+2027 年 1 月 2 日，Apple Silicon 本地轻量包来自干净提交 `1d408119ceb7287ae2e6e3ea1f7cb237e932da8a`。应用标识 `com.jihuisoftware.operations.preview`，临时签名、未公证、未发布。校验目录为 `apps/desktop/release/validation-1d408119ce/`。DMG 校验与只读挂载通过，镜像和 ZIP 的运行时清单一致。构建目录、镜像和 ZIP 内的应用均通过严格签名校验。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Operations-Agent-0.5.0-1d408119ce-local-arm64.dmg | 478124869 | `c7480f810e8e2f7859e8c686c3dc595eacf4500bae5191cb5a6ed6095b10c0d1` |
+| Operations-Agent-0.5.0-1d408119ce-local-arm64.zip | 484846988 | `13d6905208620c01f8351261535029b6c293c04cad456e5f89c70f383e533f40` |
+
+- [跨包核对](../../evals/operations_platforms/local_site_readback.py) 分别使用历史包 `d8e7e5c130`、`d304fef102`。合成抖音评论逐条复核，发送结果标为未知。领取核对任务后切换账号再切回，新版拒绝原回执。回退后的旧包只领取新的只读核对任务。再次升级时旧回执不覆盖新任务，相同回执重传不重复结算。每组四步各有一条发送指令、一次许可和一次本地扣额。无真实发帖或回复。旧版直接接收失效回执仍可能误确认。
+- [后端回归](../../tests/plugins/test_operations_site_readback.py) 覆盖收件选择、接管与交还、原评论变化、截断和敏感内容、原写入回执、分发与编辑器回执重传。[桌面回归](../../apps/desktop/src/plugins/operations/site-readback.test.tsx) 区分只读重查与原平台人工核对。后端 5 文件 54 项、桌面 3 文件 20 项、TypeScript、改动文件 ESLint、项目 12 项检查与桌面构建通过。
+- 与 `d8e7e5c130` 另验同文计票、训练记忆迁移和作品范文评分。五组共 22 步通过。均为包内运行时与隔离数据，未登录或调用真实模型。小红书及混合测试继续暂停。真实网站、异机安装和正式候选长测待验。
+
 ### v0.5.0 同文计票与范文去重
 
 2027 年 1 月 2 日，Apple Silicon 本地轻量包来自干净提交 `d8e7e5c130d0f7c3d85470b2baa9732d563366ff`。应用标识 `com.jihuisoftware.operations.preview`，临时签名、未公证、未发布。校验目录为 `apps/desktop/release/validation-d8e7e5c130/`。DMG 校验与只读挂载通过，镜像与 ZIP 内运行时清单一致。构建目录、镜像和 ZIP 内的应用通过严格签名校验。
