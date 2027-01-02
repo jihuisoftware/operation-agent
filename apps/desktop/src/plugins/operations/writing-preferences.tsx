@@ -251,7 +251,8 @@ function Learning({ model }: { model: Model }) {
 
   return (
     <div className="space-y-4">
-      {report && <WritingOutcomes disabled={model.dirty} report={report}
+      {report && <WritingOutcomes disabled={model.dirty || !!model.busy || !model.data?.active || model.creationDirty}
+        focus={(sample, focus) => void model.run('edit_focus', { sample, focus })} report={report}
         select={(sample, included) => void model.run('outcome', { sample, included })} />}
       {proposal && (
         <section className="space-y-2 border-l-2 border-primary/50 pl-3 text-sm" role="status">

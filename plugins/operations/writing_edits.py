@@ -6,6 +6,48 @@ from .operator_memory import identity
 from .revision_lineage import CURRENT
 from .writing_style import AUTO
 
+PARTS = {"title": "标题", "body": "正文"}
+CHANGES = {
+    "question_title_added": "标题改为问句",
+    "removed_intro": "删去开场套话",
+    "removed_question": "去掉结尾问句",
+    "removed_exclamation": "去掉全角感叹号",
+    "more_paragraphs": "正文分行增多",
+    "removed_numbers": "原文有数字未保留",
+}
+
+
+def _selection(current, root):
+    # Claimed pre-login settings may still carry the original per-work exclusion.
+    token = identity("writing-outcome", current["key"], root)
+    excluded = current.get("excluded_outcomes", [])
+    if excluded:
+        for scope in (current["key"], *current.get("prior_keys", [])):
+            prior = identity("writing-outcome", scope, root)
+            if prior in excluded:
+                return prior, current.get("edit_focus", {}).get(prior, "none")
+    return token, "all"
+
+
+def allows(item, part):
+    return item["focus"] in ("all", part) and PARTS[part] in item["parts"]
+
+
+def features(item, part=None):
+    signal = item["signal"]
+    result = {"scene": signal["scene"]}
+    if part != "body" and allows(item, "title"):
+        result["question_title_added"] = signal["question_title_added"]
+    if part != "title" and allows(item, "body"):
+        result.update({k: signal[k] for k in ("before", "after", "shorter_sentences", "more_paragraphs",
+                       "removed_intro", "removed_exclamation", "removed_numbers", "removed_question")})
+    return result
+
+
+def describe(item):
+    signal = features(item)
+    return [text for key, text in CHANGES.items() if signal.get(key)]
+
 
 def _baselines(db, scopes, scene):
     # An image-only first edit has no writing_edit flags. Retain the last
@@ -76,13 +118,13 @@ def samples(store, db, current, policy, platform):
         if not signal:
             continue
         root = work.get("revision_root_id") or row["article"]
-        token = identity("writing-outcome", current["key"], root)
-        parts = [label for field, label in (("title", "标题"), ("body", "正文"))
+        token, focus = _selection(current, root)
+        parts = [label for field, label in PARTS.items()
                  if original.get(field, "").strip() != work.get(field, "").strip()]
         if not parts:
             continue
         yield dict(kind="edit", key=token, title=work.get("title", "")[:80] or "未命名稿件",
-                   scene=signal["scene"], included=token not in current.get("excluded_outcomes", []),
+                   scene=signal["scene"], focus=focus, included=focus == "all" or PARTS.get(focus) in parts,
                    before=signal["before"], after=signal["after"],
                    parts=parts, signal=signal, edition=editions,
                    history_id=row["history"], adopted=False, verified=False, direction="")

@@ -125,10 +125,16 @@ def collect(store, db, current, policy, platform):
 
 
 def display(report):
+    from .writing_edits import describe
+
     if report is None:
         return {}
-    rows = [{k: v for k, v in row.items() if k not in ("signal", "edition", "feedback_revision", "history_id")}
-            for row in report["items"]]
+    rows = []
+    for item in report["items"]:
+        row = {k: v for k, v in item.items() if k not in ("signal", "edition", "feedback_revision", "history_id")}
+        if item.get("kind") == "edit" and item["included"]:
+            row["changes"] = describe(item)
+        rows.append(row)
     return {"outcomes": dict(report, items=rows)}
 
 
@@ -159,17 +165,40 @@ def check(report, stamp):
         raise DraftConflict(STALE)
 
 
+def _focus(item, body):
+    if body.get("action") == "edit_focus":
+        from .writing_edits import PARTS
+
+        focus = body.get("focus")
+        if item.get("kind") != "edit" or focus not in ("all", "none", *PARTS):
+            raise ValueError("请选择普通稿件的改稿参考范围")
+        if focus == item["focus"] or (focus in PARTS and len(item["parts"]) != 2):
+            raise DraftConflict(STALE)
+        return focus
+    enabled = body.get("included")
+    if type(enabled) is not bool:
+        raise ValueError("请确认是否允许参考本篇改稿和采用记录")
+    if item["included"] == enabled:
+        raise DraftConflict(STALE)
+    return "all" if enabled else "none"
+
+
 def toggle(current, body, report):
     check(report, body.get("outcome_stamp"))
-    enabled = body.get("included")
-    if report is None or type(enabled) is not bool:
+    if report is None:
         raise ValueError("请确认是否允许参考本篇改稿和采用记录")
     item = next((row for row in report["items"] if row["key"] == body.get("sample")), None)
-    if not item or item["included"] == enabled:
+    if not item:
         raise DraftConflict(STALE)
+    focus = _focus(item, body)
     excluded = set(current.get("excluded_outcomes", []))
-    if enabled:
-        excluded.remove(item["key"])
+    if focus == "all":
+        excluded.discard(item["key"])
     else:
+        # Older plugins know only whole-work withdrawal. Never let them use a withheld part.
         excluded.add(item["key"])
+    if focus in ("title", "body"):
+        current.setdefault("edit_focus", {})[item["key"]] = focus
+    else:
+        current.get("edit_focus", {}).pop(item["key"], None)
     current.update(excluded_outcomes=sorted(excluded), outcome_revision=current.get("outcome_revision", 0) + 1)

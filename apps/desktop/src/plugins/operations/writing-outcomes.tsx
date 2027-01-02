@@ -1,7 +1,11 @@
-import { Badge, Button } from '@hermes/plugin-sdk'
+import { Badge, Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@hermes/plugin-sdk'
+
+const choices = { all: '全部参考', title: '只参考标题', body: '只参考正文', none: '暂停整篇' }
 
 interface Work {
   kind?: 'edit'
+  focus?: keyof typeof choices
+  changes?: string[]
   before?: number
   after?: number
   key: string
@@ -25,6 +29,7 @@ interface Props {
   report: OutcomeReport
   disabled: boolean
   select: (sample: string, included: boolean) => void
+  focus?: (sample: string, value: string) => void
 }
 
 function description(work: Work) {
@@ -35,7 +40,37 @@ function description(work: Work) {
   return '改了' + work.parts.join('、')
 }
 
-export function WritingOutcomes({ report, disabled, select }: Props) {
+function Reference({ item, disabled, select, focus }: Omit<Props, 'report'> & { item: Work }) {
+  const partial = item.focus === 'title' || item.focus === 'body'
+
+  if (item.kind !== 'edit' || !item.focus || !focus || (!partial && item.parts.length < 2)) {
+    return <Button aria-label={(item.included ? '暂停参考' : '恢复参考') + ' · ' + item.title} disabled={disabled}
+      onClick={() => select(item.key, !item.included)} size="sm" variant="outline">
+      {item.included ? '暂停参考' : '恢复参考'}
+    </Button>
+  }
+
+  return <div className="space-y-1.5">
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-xs">改稿参考范围</span>
+      <div className="w-36">
+        <Select disabled={disabled} onValueChange={value => focus(item.key, value)} value={item.focus}>
+          <SelectTrigger aria-label={'改稿参考范围 · ' + item.title}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {Object.entries(choices).map(([value, label]) => (
+              <SelectItem disabled={item.parts.length < 2 && (value === 'title' || value === 'body')}
+                key={value} value={value}>{label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+    {partial && <p className="text-xs text-muted-foreground">{item.focus === 'title' ? '正文' : '标题'}改动不参与改稿统计和偏好推荐。
+      {!item.included && '选中的部分已还原，当前没有可参考的改动。'}</p>}
+  </div>
+}
+
+export function WritingOutcomes({ report, disabled, select, focus }: Props) {
   const { items, declined } = report
   const included = items.filter(item => item.included)
 
@@ -59,15 +94,13 @@ export function WritingOutcomes({ report, disabled, select }: Props) {
           {item.adopted && <Badge variant="success">人工审核采用</Badge>}
           {item.verified && <Badge variant="success">已核实发布</Badge>}
           {item.kind === 'edit' ? (
-            <Badge variant="muted">正文 {item.before} → {item.after} 字</Badge>
+            item.parts.includes('正文') && <Badge variant="muted">正文 {item.before} → {item.after} 字</Badge>
           ) : !item.verified && !item.adopted && <Badge variant="muted">尚未采用</Badge>}
           {!item.included && <Badge variant="muted">已暂停</Badge>}
         </div>
+        {!!item.changes?.length && <p className="text-xs">可参考的变化 · {item.changes.join('、')}</p>}
         {item.direction && <p className="text-xs">本人选题反馈 · {item.direction}</p>}
-        <Button aria-label={(item.included ? '暂停参考' : '恢复参考') + ' · ' + item.title} disabled={disabled}
-          onClick={() => select(item.key, !item.included)} size="sm" variant="outline">
-          {item.included ? '暂停参考' : '恢复参考'}
-        </Button>
+        <Reference disabled={disabled} focus={focus} item={item} select={select} />
       </li>)}
     </ul>
   </details>

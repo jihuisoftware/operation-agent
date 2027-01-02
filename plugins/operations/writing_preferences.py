@@ -297,12 +297,12 @@ def update(store, body):
         current, _, _, rows = editor(store, db, platform, version, policy, body, article=body.get('article'))
         values = current['values']
         report = None
-        if action in ('outcome', 'accept', 'ignore') or body.get('recommended'):
+        if action in ('outcome', 'edit_focus', 'accept', 'ignore') or body.get('recommended'):
             report = writing_outcomes.collect(store, db, current, policy, platform)
             if 'outcome_stamp' in body:
                 writing_outcomes.check(report, body['outcome_stamp'])
         handlers = {'feedback': style_rules.rate, 'score': article_scores.save}
-        if action == 'outcome':
+        if action in ('outcome', 'edit_focus'):
             writing_outcomes.toggle(current, body, report)
         elif action in handlers:
             handlers[action](current, body, rows)

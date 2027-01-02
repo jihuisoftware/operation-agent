@@ -3,7 +3,7 @@ import json
 import re
 import uuid
 
-from . import article_scores, model, writing_preferences as prefs, writing_samples, writing_style
+from . import article_scores, model, writing_edits, writing_preferences as prefs, writing_samples, writing_style
 from .operator_memory import identity
 from .policy import local_day
 from .writing_drafts import DraftConflict
@@ -49,8 +49,7 @@ def observations(current, report, *, ordinary=False):
 
 def suggestions(current, report):
     samples = observations(current, report)
-    total = len(samples)
-    if total < 3:
+    if len(samples) < 3:
         return []
     ideas = []
     values = current['values']
@@ -62,13 +61,19 @@ def suggestions(current, report):
         legacy.sort()
 
     def propose(match, label, changes):
-        supporting = [row for row in samples if match(row["signal"])]
+        part = "title" if "headline" in changes else "body"
+        eligible = [row for row in samples if row.get("kind") != "edit" or writing_edits.allows(row, part)]
+        total = len(eligible)
+        supporting = [row for row in eligible if match(row["signal"])]
         count = len(supporting)
         if count < 3 or count * 3 < total * 2 or all(values[k] == v for k, v in changes.items()):
             return
-        key = identity(sorted(ids), changes)
-        if key not in current['ignored'] and identity(legacy, changes) not in current['ignored']:
-            ideas.append({'id': key, 'evidence': f'最近 {total} 篇改稿中，{count} 篇{label}', 'changes': changes,
+        votes = [identity(row["key"], writing_edits.features(row, part) if row.get("kind") == "edit" else row["signal"])
+                 for row in eligible]
+        key = identity(sorted(votes), changes)
+        if not {key, identity(sorted(ids), changes), identity(legacy, changes)}.intersection(current['ignored']):
+            scope = f"改过{writing_edits.PARTS[part]}的稿件" if all(r.get("kind") == "edit" for r in eligible) else "改稿"
+            ideas.append({'id': key, 'evidence': f'最近 {total} 篇{scope}中，{count} 篇{label}', 'changes': changes,
                           'sources': [row['title'] for row in supporting if row.get('title')]})
 
     propose(lambda s: s['after'] <= min(150, s['before'] * .7) and not s.get('removed_numbers'),
@@ -98,7 +103,7 @@ def context(store, policy, day, platform, current, rows, report=None):
         # Card edits travel in the one per-work record alongside approval and verified feedback.
         edits = observations(current, report, ordinary=True)
         rows = writing_samples.usable(rows)
-        edits = [{k: v for k, v in r["signal"].items() if k != "key"} for r in edits]
+        edits = [writing_edits.features(item) for item in edits]
         scores = article_scores.evidence(current, rows, current['values']['scene'])
         ratings = writing_style.ratings(current, rows)
         signals = [{'反馈': mark['rating'], '场景': mark['scene'], '字数': rows[key]['length'],
@@ -173,6 +178,8 @@ def generate(store, body):
         instruction = RULES
         if mode == 'suggest':
             evidence = context(store, policy, day, platform, current, rows, report)
+            if evidence["改稿统计"]:
+                instruction += '普通稿件的改稿统计按标题和正文分别提供，只参考给出的变化。缺少的部分不能推断其写法或修改原因。'
             if report and not report.get("edits_only"):
                 instruction += ('创作采用按作品去重，结合每篇的改动和原场景观察表达习惯。仅改图不推断文风，'
                                 '未采用的改稿只作线索。本人审核不代表已发布，发布不证明效果，选题方向不代表写作口吻。')

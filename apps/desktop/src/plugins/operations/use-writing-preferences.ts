@@ -102,6 +102,22 @@ function evidence(action: string, outcomes?: OutcomeReport, proposal?: Proposal)
   return {}
 }
 
+function savedNotice(action: string, extra: Record<string, unknown>) {
+  const confirmations: Record<string, string> = {
+    creation: '已保存创作策略。请重新生成选题，已有稿件保持不变。',
+    creative_reference: '已恢复自动选择，请重新生成选题。',
+    ignore: '已忽略',
+    edit_focus: '已更新改稿参考范围，已保存的偏好保持不变',
+    outcome: extra.included ? '已恢复参考本篇改稿和采用记录' : '已暂停参考本篇改稿和采用记录',
+    share: '已设为账号默认',
+    unshare: '已取消账号默认',
+    feedback: '已更新写法反馈',
+    score: extra.score === null ? '已撤销评分，后续写稿不再参考' : '评分已保存，下一篇写稿时参考'
+  }
+
+  return confirmations[action] || '已保存，下一篇生效'
+}
+
 function message(error: unknown) {
   const text = String(error)
 
@@ -242,22 +258,13 @@ export function useWritingPreferences(ctx: PluginContext, article?: string, init
 
       setData({ ...saved, signal })
       edit(saved.values)
-
-      const confirmations: Record<string, string> = {
-        creation: '已保存创作策略。请重新生成选题，已有稿件保持不变。',
-        creative_reference: '已恢复自动选择，请重新生成选题。',
-        ignore: '已忽略',
-        outcome: extra.included ? '已恢复参考本篇改稿和采用记录' : '已暂停参考本篇改稿和采用记录',
-        share: '已设为账号默认',
-        unshare: '已取消账号默认',
-        feedback: '已更新写法反馈',
-        score: extra.score === null ? '已撤销评分，后续写稿不再参考' : '评分已保存，下一篇写稿时参考'
-      }
-
-      setNotice(confirmations[action] || '已保存，下一篇生效')
+      setNotice(savedNotice(action, extra))
     } catch (reason) {
       if (!signal.aborted) {
-        setError(message(reason))
+        if (action === 'edit_focus' || action === 'outcome') {
+          setProposal(undefined)
+          setError('改稿参考范围未确认，请重新加载核对。' + message(reason))
+        } else { setError(message(reason)) }
       }
     } finally {
       if (!signal.aborted) {
