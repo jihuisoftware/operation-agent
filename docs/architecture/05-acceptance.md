@@ -138,6 +138,14 @@ T11、T15 的[双进程演练](../../evals/operations_platforms/README.md#正文
 
 本机测试包保存在 `apps/desktop/release/validation-inbox-10-aad4965f6e/share.apk`，SHA-256 为 `aad4965f6e70f2b328b05eb393672169d840d875027ef0853938268e3104a556`。APK 使用一次性测试签名，版本名为 `0.10`。首轮使用开发分支桌面代码。随后在[栏目教学预览包](#v040-栏目教学与手机文章预览)完成重启和回退验证。
 
+### 确认搜索候选与预约改版报告
+
+2027 年 1 月 2 日，基线 `e3a87f1aa0`，实现 `b7b3d27a16`。普通搜索页在确认前也要重新核对搜索条件、结果布局及有序编号。分类选择绑定原窗口和原地址，切页、同址重载或会话变化会清除原候选。校验摘要只在桌面内存中保留，不随建议或保存请求传递。
+
+- [桌面确认](../../apps/desktop/src/plugins/operations/search-confirmation.test.tsx)验证同数量替换、换序、换词、分类、敏感页面、刷新期间的迟到结果及改版回执丢失。[离线 Chrome](../../evals/operations_platforms/search.mjs) 的 13 组合成页均验证替换一条链接后拒绝保存，数量未变、未导航或写入规则，恢复页面后重新核对通过。
+- [预约回归](../../tests/plugins/test_operations_search_drift_window.py)覆盖单次和分时任务的时限、设置变化与有效改版。四进程[新旧插件演练](../../evals/operations_platforms/search_drift_window_rollback.py)在原窗口租约仍有效时模拟预约超时，迟到报告不能冻结搜索或正文。旧票不能继续预约，另行批准的有效报告冻结规则并停止剩余任务。另复跑六进程搜索修复演练。
+- 后端 10 文件 124 项、桌面 8 文件 273 项、TypeScript、改动文件 ESLint、项目 12 项检查和桌面构建通过。仅调整 `worker.test.tsx` 中自定义站点的模拟响应与预期次数，未运行含小红书的混合测试文件。未访问真实网站或账户，未重新打包。
+
 ### 动态搜索列表
 
 [桌面读取器测试](../../apps/desktop/src/plugins/operations/search-lesson-reader.test.ts)覆盖原链接连续变化、整块主区域替换、延迟出现的列表、持续更新、页面无响应和取消。等待阶段只判断页面是否仍在更新，观察链接前重新取得许可。结果区需连续 400 毫秒未检测到相关结构、文字或属性变化。单次等待受 2.6 秒预算和当前许可限制。持续无法识别的页面仍按原有规则检查布局。
