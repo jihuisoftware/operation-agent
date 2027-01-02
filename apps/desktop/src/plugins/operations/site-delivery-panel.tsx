@@ -15,6 +15,7 @@ export interface SiteDelivery {
   reply: string
   check_expired?: boolean
   target_changed?: boolean
+  timeout?: 'pickup' | 'send' | 'check'
 }
 
 interface ApprovalProps {
@@ -88,9 +89,21 @@ const labels = {
 }
 
 function progress(delivery: SiteDelivery) {
+  if (delivery.state === 'cancelled' && delivery.timeout === 'pickup') {
+    return '等待网页领取超时，回复尚未发送。可退回草稿重新核对，原批准不会再次执行。'
+  }
+
   if (delivery.state === 'unknown') {
     if (delivery.target_changed) {
       return '无法安全核对完整的原评论。请在原平台人工核对这条回复，勿重复发送。'
+    }
+
+    if (delivery.timeout === 'send') {
+      return '网页已领取任务，但未按时返回结果。回复可能已发送，请只读核对，勿重复发送。'
+    }
+
+    if (delivery.timeout === 'check') {
+      return '只读核对超时，原回复仍未确认。可重新核对，不会再次发送或扣除回复额度。'
     }
 
     if (delivery.check_expired) {

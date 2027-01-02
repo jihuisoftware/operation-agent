@@ -43,8 +43,8 @@ def check_only(store, row):
     return command["id"]
 
 
-def seed(store):
-    from plugins.operations import message_review, messages, site_notifications, site_reply
+def queue_reply(store, native="original"):
+    from plugins.operations import messages, site_notifications, site_reply
     from plugins.operations.dashboard.workspace_api import save_pull_platforms
     from plugins.operations.policy import local_day
 
@@ -56,7 +56,7 @@ def seed(store):
     policy["modules"]["dm"] = True
     policy["allowed"]["reply"] = True
     store.configure(policy, version)
-    item = dict(id="original", native="original", text="周末开放吗", comment="周末开放吗", tab="")
+    item = dict(id=native, native=native, text="周末开放吗", comment="周末开放吗", tab="")
     page = dict(notification_platform=SITE, platform_identity=ACCOUNT, groups={"reply": [item]})
     _, groups = site_notifications.normalize(page, SITE, ["reply"], "离线站点")
     messages.read_items(store, "reply", ACCOUNT, groups["reply"], auto=False, day=local_day(policy),
@@ -70,6 +70,13 @@ def seed(store):
         row = messages.detail(store, key, account_view=True)
         site_reply.handle(store, key, dict(operation=operation, revision=row["revision"],
                                            review=row["site_reply"]["review"], **fields))
+    return key
+
+
+def seed(store):
+    from plugins.operations import message_review, messages
+
+    key = queue_reply(store)
     command = claim(store, "site.reply")
     attempt = command["write_attempt"]
     message_review.check_execution(store, command["id"], "web", True, write_attempt=attempt, step="reply")

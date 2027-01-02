@@ -18,10 +18,15 @@ def dispatch_state(db, command):
     return 'submission_started'
 
 
-def expire(store, db):
+def expire(store, db, *, command_id=None):
     from .execution.comment_receipts import settle
     from .workspace_execution import release_account
-    rows = db.execute("SELECT * FROM commands WHERE kind!='verify' AND state IN ('queued','running') AND expires<?", (time.time(),)).fetchall()
+    query = "SELECT * FROM commands WHERE kind!='verify' AND state IN ('queued','running') AND expires<?"
+    params = (time.time(),)
+    if command_id is not None:
+        query += " AND id=?"
+        params += (command_id,)
+    rows = db.execute(query, params).fetchall()
     for command in rows:
         if settle(store, db, command):
             continue

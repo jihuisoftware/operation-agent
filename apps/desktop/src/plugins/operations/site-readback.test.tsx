@@ -7,6 +7,29 @@ afterEach(cleanup)
 
 const unknown = { state: 'unknown', reply: '周六开放。' } as const
 
+it('returns an unclaimed timeout only to the draft', () => {
+  const verify = vi.fn()
+
+  render(<DeliveryStatus busy={false} delivery={{ ...unknown, state: 'cancelled', timeout: 'pickup' }} verify={verify} />)
+  expect(screen.getByRole('status').textContent).toContain('回复尚未发送')
+  expect(screen.getAllByRole('button')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: '退回已复核草稿' }))
+  expect(verify).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['send', '回复可能已发送'],
+  ['check', '原回复仍未确认']
+] as const)('only offers another read for a %s timeout', (timeout, message) => {
+  const verify = vi.fn()
+
+  render(<DeliveryStatus busy={false} delivery={{ ...unknown, timeout }} verify={verify} />)
+  expect(screen.getByRole('status').textContent).toContain(message)
+  expect(screen.getAllByRole('button')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: '只读核对本人回复' }))
+  expect(verify).toHaveBeenCalledOnce()
+})
+
 it('offers only a fresh read after the original account or browser scope changed', () => {
   const verify = vi.fn()
 

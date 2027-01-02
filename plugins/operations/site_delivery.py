@@ -121,22 +121,57 @@ def status(db, row):
     cmd = _latest(db, row)
     if not cmd:
         return None
+    return _progress(row, cmd)
+
+
+def _progress(row, cmd):
     payload = json.loads(cmd["payload"])
+    pending = cmd["state"] in ("queued", "running")
+    expired = pending and cmd["expires"] <= time.time()
+    unclaimed = cmd["worker"] is None and not payload["verify_only"]
     if row["status"] == "handled":
         state = "confirmed"
-    elif cmd["state"] == "cancelled" and cmd["worker"] is None and not payload["verify_only"]:
+    elif unclaimed and (cmd["state"] == "cancelled" or (expired and cmd["state"] == "queued")):
         state = "cancelled"
-    elif cmd["state"] in ("queued", "running") and cmd["expires"] > time.time():
+    elif pending and not expired:
         state = "checking" if payload["verify_only"] else "queued"
     else:
         state = "unknown"
     view = {"state": state, "reply": payload["proposal"]["reply"]}
+    error = json.loads(cmd["result"]).get("error_code")
+    if expired or error == "COMMAND_EXPIRED":
+        view["timeout"] = "check" if payload["verify_only"] else "pickup" if unclaimed else "send"
     if state == "unknown":
         if _current_target(json.loads(row["item"])) != payload["site_delivery"]:
             view["target_changed"] = True
-        elif json.loads(cmd["result"]).get("error_code") == "SITE_CHECK_EXPIRED":
+        elif error == "SITE_CHECK_EXPIRED":
             view["check_expired"] = True
     return view
+
+
+def _recover(store, db, ident, body, expected):
+    from .command_interruptions import expire
+
+    row = messages.lookup(store, db, ident, account_view=True)
+    if (not active(store, db) or row["topic"] != store.scope["id"]
+            or messages.present(row)["revision"] != body["revision"]
+            or (status(db, row) or {}).get("state") != expected):
+        raise messages.Conflict(STALE)
+    command = _latest(db, row)
+    if expected == "cancelled" and _armed(db, command):
+        raise messages.Conflict(STALE)
+    if command["state"] in ("queued", "running"):
+        # No worker has swept this timeout. Validate the version the user saw
+        # before expiry appends its receipt, under the same write reservation.
+        expire(store, db, command_id=command["id"])
+        current = messages.lookup(store, db, ident, account_view=True)
+        event = json.loads(current["history"])[-1]
+        if (current["revision"] != row["revision"] + 1 or event.get("event") != "site_receipt"
+                or event.get("command") != command["id"]
+                or current["status"] != ("manual" if expected == "cancelled" else "review_verify")):
+            raise messages.Conflict(STALE)
+        row = current
+    return row, json.loads(command["payload"])
 
 
 def release_cancelled(store, ident, body):
@@ -145,13 +180,9 @@ def release_cancelled(store, ident, body):
         raise ValueError(STALE)
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        row = messages.lookup(store, db, ident, account_view=True)
-        if (not active(store, db) or row["topic"] != store.scope["id"]
-                or messages.present(row)["revision"] != body["revision"]
-                or (status(db, row) or {}).get("state") != "cancelled"
-                or _armed(db, _latest(db, row))):
-            raise messages.Conflict(STALE)
-        message_review.update(store, db, row, "manual", {"event": "site_cancelled"}, "网页未领取，请重新复核")
+        row, _ = _recover(store, db, ident, body, "cancelled")
+        if row["status"] != "manual":
+            message_review.update(store, db, row, "manual", {"event": "site_cancelled"}, "网页未领取，请重新复核")
     return {"ok": True}
 
 
@@ -160,12 +191,7 @@ def recheck(store, ident, body):
         raise ValueError(STALE)
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        store._expire(db)
-        row = messages.lookup(store, db, ident, account_view=True)
-        if (messages.present(row)["revision"] != body["revision"]
-                or (status(db, row) or {}).get("state") != "unknown"):
-            raise messages.Conflict(STALE)
-        prior = json.loads(_latest(db, row)["payload"])
+        row, prior = _recover(store, db, ident, body, "unknown")
         return _enqueue(store, db, row, prior["proposal"]["reply"], True, original=prior)
 
 
