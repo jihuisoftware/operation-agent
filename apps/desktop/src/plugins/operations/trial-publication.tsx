@@ -55,7 +55,7 @@ export function TrialPublication({ day, bound, review, submit }: Props) {
   </form>
 }
 
-interface Receipt {
+interface PublicationReceipt {
   content_id: string
   account_id: string
   url: string
@@ -64,8 +64,24 @@ interface Receipt {
   after_handoff: boolean
 }
 
+interface SampleReceipt {
+  content_id: string
+  state: string
+  revision: number
+}
+
+function matches(receipt: PublicationReceipt | SampleReceipt, key: string,
+  fields: Record<string, string>, action: string, revision: number) {
+  if (receipt?.content_id !== key) { return false }
+
+  if (action === 'sample') { return 'state' in receipt && receipt.state === 'recorded' && receipt.revision === revision + 1 }
+
+  return 'account_id' in receipt && receipt.account_id === fields.account_id && receipt.url === fields.url &&
+    receipt.day === fields.published_day && receipt.publication_timezone && receipt.after_handoff === false
+}
+
 export async function reportPublication(ctx: PluginContext, key: string, revision: number,
-  epoch?: number, topic?: string, fields?: Record<string, string>) {
+  epoch?: number, topic?: string, fields?: Record<string, string>, action: 'report' | 'sample' = 'report') {
   if (!topic || epoch === undefined || !fields?.report_version) { throw new Error('请刷新样稿后重新核对') }
   const path = '/operator/trials/' + key
 
@@ -73,22 +89,26 @@ export async function reportPublication(ctx: PluginContext, key: string, revisio
     report_id:crypto.randomUUID().replaceAll('-', '') }
 
   try {
-    const receipt = await ctx.rest<Receipt>(path, {
-      method:'POST', body:{ ...fields, ...reference, action:'report', revision }
+    const receipt = await ctx.rest<PublicationReceipt | SampleReceipt>(path, {
+      method:'POST', body:{ ...fields, ...reference, action, revision }
     })
 
-    if (receipt?.content_id === key && receipt.account_id === fields.account_id && receipt.url === fields.url &&
-      receipt.day === fields.published_day && receipt.publication_timezone && receipt.after_handoff === false) { return }
+    if (matches(receipt, key, fields, action, revision)) { return }
   } catch (reason) {
     if (rejected(reason)) { throw reason }
   }
 
   // Never repeat a write when only its response may have been lost.
   const status = await ctx.rest<{ state: string }>(path, {
-    method:'POST', body:{ ...reference, action:'report_status' }
+    method:'POST', body:{ ...reference, action: action + '_status' }
   }).catch(() => null)
 
   if (status?.state === 'recorded') { return }
+
+  if (action === 'sample') {
+    throw new Error(status?.state === 'conflict' ? '指标回执与本次提交不符，请核对读数，不要重复登记。'
+      : '本次指标登记尚未确认，请刷新后核对读数，不要重复登记。')
+  }
 
   if (status?.state === 'conflict') { throw new Error('这篇样稿已有其他登记，请核对原记录，不要重复发布。') }
   throw new Error('本次登记尚未确认，请刷新后核对已有作品和登记记录，不要重复发布。')

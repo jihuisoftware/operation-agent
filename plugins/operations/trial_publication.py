@@ -24,7 +24,7 @@ def review(store, db, key, draft, candidate, mark, today, zone):
     return {"today": today, "timezone": zone, "version": stamp}
 
 
-def _validate(store, db, body, fields):
+def validate_request(store, db, body, fields):
     if (body.keys() != fields or type(body["epoch"]) is not int or body["epoch"] != store.scope["run_epoch"]
             or body["target_topic"] != store.scope["id"] or not active(store, db)
             or scope_account(store, db) != store.scope["account"]
@@ -34,7 +34,7 @@ def _validate(store, db, body, fields):
 
 
 def confirmed_day(store, db, key, draft, candidate, mark, body, today, zone, account):
-    _validate(store, db, body, REPORT)
+    validate_request(store, db, body, REPORT)
     if (mark.get("held") or type(body["revision"]) is not int or body["revision"] != 0
             or body["report_version"] != review(store, db, key, draft, candidate, mark, today, zone)["version"]):
         raise ValueError(STALE)
@@ -63,7 +63,7 @@ def digest(store, key, draft, receipt, body):
 def status(store, key, body):
     with store.connection() as db:
         db.execute("BEGIN")
-        _validate(store, db, body, CHECK)
+        validate_request(store, db, body, CHECK)
         row = db.execute("""SELECT d.data,r.data FROM objects d LEFT JOIN objects r
                           ON r.kind='platform_receipt' AND r.id='receipt:'||d.id
                           WHERE d.kind='platform_draft' AND d.id=?""", (key,)).fetchone()

@@ -602,6 +602,10 @@ AI 推荐按编辑器当前选中的写作场景筛选改稿、评分与写法�
 
 响应不明时通过 `report_status` 只读核对，使用原请求编号和确认版本，不重复提交账号或网址。版本摘要保存在原回执中，补录指标不改变这次登记的身份。明确确认的日期与登记时区用于网页日期比对。只迁移原有差异记录允许的字段，本机查询摘要不随业务迁移。旧插件拒绝未知操作，不能把跨天请求静默降级。测试环境运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/trial_publication_rollback.py`，需本地提交 `cce22fa12a`。
 
+[普通试运营指标](trial_samples.py)用 `sample` 绑定原作品、账号、登记版本、主题时区与日期。统计截止日使用主题日历，采样时间可按主题或明确的本机时区填写。服务端拒绝不存在、重复、未来或换算后与观察日期不符的时刻。只记日期不产生时刻，按精确时间输入时沿用 UTC 去重。冲突记录按原有隔离规则处理。输入时区不替代发布时区，观察时区随读数保留。
+
+指标与本机核对回执在同一事务写入。`sample_status` 仅核对本次请求，不再次提交指标内容。迁移的差异记录保留观察时区，不迁移本机请求摘要。旧版 `measure` 保留原有输入约定。测试环境运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/trial_samples_rollback.py` 需本地提交 `b897b0e3b6`。
+
 依据提示不改变交接和已发布作品登记的资格。旧登记、人工指标和网页核对仍按原稿与原试运营期处理。此记录只用于本主题回读，不纳入跨业务导出。测试环境执行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/trial_basis_rollback.py` 需本地基线 `47ad6c3286`。
 
 主题库的 `platform_source_changes` 只登记发生变更的资料编号和版本计数，删除后保留计数以识别同编号重建。正文、标题、网址、可见性或授权等变化会更新版本并使工作计划缓存失效。仅新增搜索词不触发换版。旧记录仍按可用性核对，无法追溯首次升级前的正文变化。旧插件运行期间也会触发已安装的 SQLite 记录规则，但旧插件自身不识别新版核对结果。测试环境运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/platform_editions_rollback.py` 需本地提交 `5022ab7cb1`。

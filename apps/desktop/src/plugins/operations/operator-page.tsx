@@ -311,11 +311,11 @@ export function OperatorPage({
     setBusy(true)
     setError('')
 
-    const reporting = path === 'trials' && action === 'report'
+    const reporting = path === 'trials' && (action === 'report' || action === 'sample')
 
     try {
       if (reporting) {
-        await reportPublication(ctx, row.id, row.revision, data?.epoch, topic, fields)
+        await reportPublication(ctx, row.id, row.revision, data?.epoch, topic, fields, action)
       } else {
         await ctx.rest('/operator/' + path + '/' + row.id, {
           method: 'POST',

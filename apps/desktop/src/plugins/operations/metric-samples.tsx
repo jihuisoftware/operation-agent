@@ -1,6 +1,7 @@
 export interface MetricSample {
   surface?: string | null
   observed_at?: string
+  observation_timezone?: string
 }
 
 interface Props {
@@ -13,8 +14,19 @@ export interface SampleRange {
   last: string
 }
 
-function localTime(iso: string) {
+function localTime(iso: string, zone?: string) {
   const instant = new Date(iso)
+
+  if (zone) {
+    try {
+      const clock = instant.toLocaleString('zh-CN', { timeZone: zone, hourCycle: 'h23', hour:'2-digit', minute:'2-digit' })
+
+      return <time dateTime={iso}>{clock}（{zone}）</time>
+    } catch {
+      // A different desktop may not have this IANA zone installed.
+      return <time dateTime={iso}>{instant.toISOString()}</time>
+    }
+  }
 
   return <time dateTime={iso}>{instant.toLocaleString('zh-CN', { timeZoneName: 'short' })}</time>
 }
@@ -44,19 +56,20 @@ export function SampleTime({ sample, latest }: Props) {
 
   return (
     <span className="block text-xs text-muted-foreground">
-      {latest ? '最近采样' : '采样'} · {source} {localTime(sample.observed_at)}
+      {latest ? '最近采样' : '采样'} · {source} {localTime(sample.observed_at, sample.observation_timezone)}
     </span>
   )
 }
 
 interface FieldsProps {
+  clockMode?: 'topicTime' | 'localDateTime'
   surface: string
   time: string
   setSurface: (value: string) => void
   setTime: (value: string) => void
 }
 
-export function SampleFields({ surface, time, setSurface, setTime }: FieldsProps) {
+export function SampleFields({ surface, time, setSurface, setTime, clockMode }: FieldsProps) {
   return (
     <>
       <label className="flex flex-col gap-1 text-sm">
@@ -74,12 +87,12 @@ export function SampleFields({ surface, time, setSurface, setTime }: FieldsProps
       </label>
       {surface && (
         <label className="flex flex-col gap-1 text-sm">
-          采样时刻（本机时间）
+          {clockMode === 'localDateTime' ? '本机采样日期和时刻' : clockMode === 'topicTime' ? '采样时刻（主题时区）' : '采样时刻（本机时间）'}
           <input
             className="rounded border bg-background p-2"
             onChange={event => setTime(event.target.value)}
             required
-            type="time"
+            type={clockMode === 'localDateTime' ? 'datetime-local' : 'time'}
             value={time}
           />
         </label>

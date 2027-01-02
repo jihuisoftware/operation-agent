@@ -14,7 +14,8 @@ DRAFT = {"platform", "candidate_id", "trial_started", "title", "body", "day"}
 RECEIPT = {"account_id", "revision", "platform", "candidate_id", "reported_at", "day",
            "publication_timezone", "after_handoff", "url", "publication_key", "content_id", "origin"}
 CHECK = {"reference", "state", "observed_at", "byline", "disputes", "isolated"}
-MEASURE = {"id", "day", "name", "value", "definition", "unit", "window_hours", "surface", "observed_at"}
+MEASURE = {"id", "day", "name", "value", "definition", "unit", "window_hours", "surface", "observed_at",
+           "observation_timezone"}
 
 
 def _only(value, fields):

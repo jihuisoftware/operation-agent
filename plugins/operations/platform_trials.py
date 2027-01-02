@@ -1,15 +1,10 @@
 """Connect operator-reported platform releases to the original draft and observations."""
 
-from datetime import date
 import json
-from math import isfinite
 
 from . import portable_handoffs, trial_attribution, trial_basis, trial_handoffs, trial_reports, trial_web_check
-from . import trial_byline, trial_publication
+from . import trial_byline, trial_publication, trial_samples
 from .business_run import active
-from .metric_basis import duration, publication_key
-from .metric_samples import fields as sample_fields
-from .operator_memory import identity
 from .policy import now_iso, local_day
 from .store import encoded
 
@@ -43,6 +38,11 @@ def drafts(store, day=None):
                 if not trial_handoffs.live(draft, platform):
                     flags[key]["inactive_trial"] = True
             if raw["receipt"]:
+                if "basis" in flags[key] and not flags[key].get("inactive_trial"):
+                    saved = json.loads(raw["receipt"])
+                    if not saved.get("after_handoff"):
+                        flags[key]["sampling"] = trial_samples.review(
+                            store, db, key, draft, platform, saved, basis.day, basis.policy["timezone"])
                 continue
             mark = json.loads(raw["handoff"]) if raw["handoff"] else {}
             if mark.get("held"):
@@ -97,24 +97,6 @@ def target(store, db, key, body):
     return draft, candidate
 
 
-def measurement(body, day, receipt):
-    fields = {k: str(body.get(k) or "").strip() for k in ("name", "definition", "unit")}
-    if (
-        not fields["name"]
-        or not fields["definition"]
-        or any(len(v) > 200 for v in fields.values())
-    ):
-        raise ValueError("请填写指标名称与统计口径，每项不超过 200 字")
-    observed = date.fromisoformat(body["day"]).isoformat()
-    if not receipt["day"] <= observed <= day:
-        raise ValueError("请填写登记发布日至今天之间的观察日期")
-    value = float(body["value"])
-    if not isfinite(value) or isinstance(body["value"], bool):
-        raise ValueError("指标必须是有效数值")
-    return {**fields, **sample_fields(body), "value": value, "day": observed,
-            "window_hours": duration(body.get("window_hours"))}
-
-
 def _account(draft, receipt, body):
     # “人工发布” indicates how a post was published, never which account did it.
     bound = draft.get("account")
@@ -132,6 +114,8 @@ def _account(draft, receipt, body):
 
 
 def record(store, key, body):
+    if body.get("action") == "sample_status":
+        return trial_samples.status(store, key, body)
     if body.get("action") == "report_status":
         return trial_publication.status(store, key, body)
     with store.connection() as db:
@@ -146,42 +130,17 @@ def record(store, key, body):
         receipt = json.loads(old[0]) if old else {"revision": 0, "measurements": []}
         if receipt["revision"] != body.get("revision"):
             raise ValueError("登记记录已变化，请刷新")
-        receipt["account_id"] = _account(draft, receipt, body)
+        account = _account(draft, receipt, body)
         if body.get("action") in ("release", "report") and not old:
+            receipt["account_id"] = account
             receipt.update(trial_reports.release(store, db, key, draft, candidate, body, day, receipt["account_id"],
                                                  zone=policy["timezone"]))
             if receipt["after_handoff"] or body["action"] == "report":
                 receipt["publication_timezone"] = policy["timezone"]
             if body["action"] == "report":
                 receipt["desktop_report"] = trial_publication.digest(store, key, draft, receipt, body)
-        elif body.get("action") == "measure" and old:
-            sample = measurement(body, day, receipt)
-            dimensions = [key, sample["day"], sample["name"], sample["definition"], sample["unit"]]
-            if sample["window_hours"] is not None:
-                dimensions.append(sample["window_hours"])
-            if sample.get("observed_at"):
-                dimensions.extend([sample.get("surface"), sample["observed_at"]])
-            ident = "metric:" + identity(*dimensions)
-            metric = {
-                **sample,
-                "source": receipt["url"],
-                "publication_key": publication_key(receipt["url"]),
-                "platform": draft["platform"],
-                "content_id": key,
-                "candidate_id": draft["candidate_id"],
-                "account_id": receipt["account_id"],
-                "topic_id": store.scope["id"],
-                "origin": "operator",
-            }
-            if not db.execute(
-                "INSERT OR IGNORE INTO objects VALUES (?,'metric',?,?)",
-                (ident, encoded(metric), now_iso()),
-            ).rowcount:
-                raise ValueError("同一稿件已有该口径、时长和采样时刻的记录")
-            from .metric_corrections import retire_advice
-
-            retire_advice(store, db, metric, ident)
-            receipt["measurements"].append({**sample, "id": ident})
+        elif body.get("action") in ("measure", "sample") and old:
+            trial_samples.append(store, db, key, draft, candidate, receipt, body, day, policy["timezone"], account)
         else:
             raise ValueError("请先登记人工发布，再记录观察指标")
         receipt["revision"] += 1
@@ -189,6 +148,8 @@ def record(store, key, body):
             "INSERT INTO objects VALUES (?,'platform_receipt',?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
             ("receipt:" + key, encoded(receipt), now_iso()),
         )
+    if body["action"] == "sample":
+        return {"state": "recorded", "content_id": key, "revision": receipt["revision"]}
     return {k: v for k, v in receipt.items() if k != "desktop_report"}
 
 

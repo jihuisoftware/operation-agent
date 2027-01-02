@@ -1,12 +1,12 @@
 """Operator observations tied to one verified publication, never to a browser counter."""
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 import json
 import re
 from zoneinfo import ZoneInfo
 
 from . import feedback, metric_basis, publication_subject, trial_attribution
 from .metric_corrections import retire_advice
-from .metric_samples import instant
+from .metric_samples import calendar_day, instant, local_minute
 from .operator_memory import identity
 from .policy import local_day, now_iso, stored_policy
 from .session_authority import revision
@@ -88,21 +88,12 @@ def catalog(store, action):
 
 
 def _observed_at(view, day, clock):
-    if not isinstance(day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
-        raise ValueError("请填写有效观察日期")
-    try:
-        date.fromisoformat(day)
-    except ValueError as exc:
-        raise ValueError("请填写有效观察日期") from exc
+    calendar_day(day)
     if not view["day"] <= day <= view["today"]:
         raise ValueError(f"观察日期应在 {view['day']} 至今天之间")
     if clock == "":
         return {}
-    if not isinstance(clock, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock):
-        raise ValueError("请填写有效采样时刻")
-    local = datetime.fromisoformat(day + "T" + clock).replace(tzinfo=ZoneInfo(view["timezone"]))
-    if local.utcoffset() != local.replace(fold=1).utcoffset():
-        raise ValueError("该时刻在主题时区不存在或有歧义，请核对实际采样时间")
+    local = local_minute(day, clock, view["timezone"])
     if day == view["day"] and clock < view["earliest_time"]:
         raise ValueError("采样时刻早于原作品取得发布许可的时间")
     if local > datetime.now(UTC):

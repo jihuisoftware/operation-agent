@@ -1,7 +1,31 @@
 """Compare observations by operating day and explicit capture time, independent of import order."""
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 import re
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
+def calendar_day(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise ValueError("请填写有效观察日期")
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("请填写有效观察日期") from exc
+
+
+def local_minute(day, clock, zone):
+    if not isinstance(clock, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock):
+        raise ValueError("请填写有效采样时刻")
+    if not isinstance(zone, str) or len(zone) > 128 or not re.fullmatch(r"[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*", zone):
+        raise ValueError("请核对采样时区")
+    try:
+        local = datetime.fromisoformat(day + "T" + clock).replace(tzinfo=ZoneInfo(zone))
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError("无法识别采样时区，请核对后再试") from exc
+    if local.utcoffset() != local.replace(fold=1).utcoffset():
+        raise ValueError("该时刻在所选时区不存在或有歧义，请核对实际采样时间")
+    return local
 
 
 def instant(value):

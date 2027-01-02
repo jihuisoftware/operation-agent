@@ -2,10 +2,11 @@ import { Button, Input } from '@hermes/plugin-sdk'
 import { useState } from 'react'
 
 import type { TrialWebCheck } from './article-reader'
-import { type MetricSample, SampleFields, SampleTime } from './metric-samples'
+import { type MetricSample, SampleTime } from './metric-samples'
 import { basisWarning, type TrialBasis, TrialBasisReview } from './trial-basis'
 import { type Reporting, TrialPublication } from './trial-publication'
 import { type DuplicateHandoff, type Handoff, MigratedTrial, OriginalOnly, PendingCopy, TrialReport, WebCheck } from './trial-report'
+import { TrialSamples } from './trial-samples'
 
 export interface TrialDraft {
   basis?: TrialBasis
@@ -33,6 +34,7 @@ export interface TrialDraft {
   publication_day?: string
   publication_timezone?: string
   reporting?: Reporting
+  sampling?: Reporting
   revision: number
   measurements?: Measurement[]
 }
@@ -76,10 +78,7 @@ function TrialSummary({ row }: Pick<Props, 'row'>) {
 
 export function TrialRecord({ row, change }: Props) {
   const [url, setUrl] = useState('')
-  const [sample, setSample] = useState({ name: '', definition: '', unit: '', day: '', value: '', window_hours: '' })
   const [account, setAccount] = useState('')
-  const [surface, setSurface] = useState('')
-  const [time, setTime] = useState('')
   const bound = row.publication_account || (row.account === '人工发布' ? '' : row.account)
 
   const accountField = bound ? <p>发布账号 · {bound}</p> : (
@@ -113,47 +112,9 @@ export function TrialRecord({ row, change }: Props) {
               </p>
             ))}
             {row.restored_trial ? <p className="text-sm">迁移的试运营记录 · 仅供核对，未恢复平台授权或试运营计划。请在本主题重新验证网站的搜索和正文读取步骤。</p> :
-              row.inactive_trial ? <p>保留原登记与指标，仅供核对。</p> : <form
-              className="flex flex-wrap gap-2"
-              onSubmit={e => {
-                e.preventDefault()
-
-                const observed: Record<string, string> = surface
-                  ? { surface, observed_at: new Date(sample.day + 'T' + time).toISOString() }
-                  : {}
-
-                void change('measure', { ...sample, ...attribution, ...observed })
-              }}
-            >
-              {accountField}
-              {(
-                [
-                  ['day', '观察日期', 'date'],
-                  ['window_hours', '观察时长（小时）', 'number'],
-                  ['name', '指标名称', 'text'],
-                  ['value', '数值', 'number'],
-                  ['unit', '单位', 'text'],
-                  ['definition', '统计口径', 'text']
-                ] as const
-              ).map(([key, label, type]) => (
-                <label className="flex flex-col gap-1 text-sm" key={key}>
-                  {label}
-                  <Input
-                    maxLength={200}
-                    min={key === 'window_hours' ? 1 : key === 'day' ? row.publication_day : undefined}
-                    onChange={e => setSample({ ...sample, [key]: e.target.value })}
-                    required={key !== 'unit'}
-                    step={key === 'window_hours' ? 1 : key === 'value' ? 'any' : undefined}
-                    type={type}
-                    value={sample[key]}
-                  />
-                </label>
-              ))}
-              <SampleFields setSurface={setSurface} setTime={setTime} surface={surface} time={time} />
-              <Button className="self-end" type="submit">
-                登记指标
-              </Button>
-            </form>}
+              row.inactive_trial ? <p>保留原登记与指标，仅供核对。</p> :
+              <TrialSamples account={accountField} attribution={attribution} change={change} earliest={row.publication_day}
+                key={row.sampling?.version} review={row.sampling} />}
           </div>
         ) : row.handoff ? (
           <>
