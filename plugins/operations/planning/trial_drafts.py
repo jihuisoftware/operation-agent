@@ -121,7 +121,8 @@ def prepare(store, db, day, candidate, expected_policy=None):
         "platform": row["platform"], "task": task, "style": policy["style"],
         "writing_skill": prefs.instructions(skill), "evidence": row["reason"],
         "findings": row.get("findings", [])[:8], "unknowns": row.get("unknowns", []),
-        "prior_conclusion": row.get("conclusion", ""), "audience": row.get("audience"),
+        "prior_conclusion": row.get("conclusion", "") if row.get("metric_ids") else "",
+        "audience": row.get("audience"),
         "metric": row.get("metric"), "goal": policy["goal"], "brand": policy["brand"],
     }
     history = []

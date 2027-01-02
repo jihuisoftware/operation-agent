@@ -40,7 +40,18 @@ export interface Experience {
   stale?: boolean
   conflicts?: { id: string; statement: string; status: string }[]
   status: string
-  evidence: { title?: string; id?: string; url?: string; name?: string; value?: number }[]
+  evidence: {
+    title?: string
+    id?: string
+    url?: string
+    name?: string
+    value?: number
+    day?: string
+    unit?: string
+    definition?: string
+    window_hours?: number
+    account_id?: string
+  }[]
   review_on?: string
   conclusion?: string
   assets: string[]
@@ -151,6 +162,9 @@ function ExperienceSummary({ row }: Pick<EntryProps, 'row'>) {
       <p>{row.statement}</p>
       {row.daily_comparison && <BasisSummary basis={row.daily_comparison} />}
       {row.unverified_metric && <p className="text-sm" role="status">{row.metric_change || '原指标依据待核对'}。原决定为「{states[row.status] || row.status}」，当前不用于计划。</p>}
+      {row.unverified_metric && row.category === '平台特点' && (
+        <p className="text-sm">请在「素材库 → 平台研究」核对试运营样稿的登记信息和读数。下次复盘后，可单独决定是否采用新结论。</p>
+      )}
       {row.source_type && (
         <p className="text-sm">
           依据类型 · {row.source_type}
@@ -174,10 +188,20 @@ function hasResults(row: Experience) {
     row.comparisons?.length || row.valid_until || row.review_on || row.conclusion || row.choice_reason || row.guidance)
 }
 
+function evidenceLabel(item: Experience['evidence'][number], platform: boolean) {
+  if (platform && item.name && item.value != null) {
+    return [item.day, item.account_id, `${item.name} ${item.value}${item.unit || ''}`, item.definition,
+      item.window_hours && `观察 ${item.window_hours} 小时`].filter(Boolean).join(' · ')
+  }
+
+  return item.title || item.url || (item.name ? item.name + ' ' + item.value : item.id)
+}
+
 function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
   const revised = row.observations?.slice(-2).some(sample => sample.superseded)
 
   if (!hasResults(row)) {return null}
+
   return (
     <details className="space-y-2 text-sm">
       <summary className="cursor-pointer text-xs text-muted-foreground">依据与结果</summary>
@@ -201,7 +225,7 @@ function ExperienceResults({ row, ctx }: Pick<EntryProps, 'row' | 'ctx'>) {
       )}
       {!!row.evidence.length && (
         <p className="text-sm text-muted-foreground">
-          依据 · {row.evidence.map(e => e.title || e.url || (e.name ? e.name + ' ' + e.value : e.id)).join('、')}
+          {row.unverified_metric ? '原依据' : '依据'} · {row.evidence.map(e => evidenceLabel(e, row.category === '平台特点')).join('、')}
         </p>
       )}
       {row.assets.length > 0 && <VisualEvidence assets={row.assets} ctx={ctx} />}
@@ -301,7 +325,7 @@ export function ExperienceEntry({ ctx, row, change }: EntryProps) {
         </div>
       </details>
       <fieldset className="flex flex-wrap items-center gap-2" disabled={dirty}>
-        {row.metric_change && !row.trial_state && row.status !== 'expired' && <DailyComparison change={change} ctx={ctx} row={row} />}
+        {row.category === '内容实验' && row.metric_change && !row.trial_state && row.status !== 'expired' && <DailyComparison change={change} ctx={ctx} row={row} />}
         {(!row.unverified_metric || row.trial_state) && <TrialForm change={change} row={row} />}
         {!row.unverified_metric && <><Button onClick={() => void change('adopt')} variant="outline">
           {row.question ? '授权自动答复' : '以后都这样'}

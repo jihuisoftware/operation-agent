@@ -20,14 +20,25 @@ CREATE TRIGGER IF NOT EXISTS forget_pending_metric AFTER DELETE ON objects WHEN 
 BEGIN
     DELETE FROM metric_review_due WHERE metric=OLD.id;
 END;
+-- Older plugins consume metric_review_due without checking platform findings.
+CREATE TABLE IF NOT EXISTS platform_review_due AS SELECT CAST(NULL AS TEXT) AS metric;
+CREATE TRIGGER IF NOT EXISTS platform_review_import AFTER INSERT ON objects WHEN NEW.kind='metric'
+BEGIN
+    INSERT INTO platform_review_due VALUES(NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS forget_platform_metric AFTER DELETE ON objects WHEN OLD.kind='metric'
+BEGIN
+    DELETE FROM platform_review_due WHERE metric=OLD.id;
+END;
 """
 
 
-def _imports(db):
+def _imports(db, *, platform=False):
+    table = "platform_review_due" if platform else "metric_review_due"
     pending = defaultdict(set)
     for ref, raw in db.execute(
-        """SELECT id,data FROM objects WHERE kind='metric'
-           AND id IN (SELECT metric FROM metric_review_due) AND """
+        f"""SELECT id,data FROM objects WHERE kind='metric'
+           AND id IN (SELECT metric FROM {table}) AND """
         + trial_attribution.ELIGIBLE
     ):
         row = json.loads(raw)
@@ -71,15 +82,24 @@ def _stale_strategy(store, db):
     return previous.get("signals") != signals[:12] or previous.get("direction") != direction(signals)
 
 
+def _audit_platforms(store, db):
+    initial = db.execute("SELECT 1 FROM platform_review_due WHERE metric IS NULL").fetchone()
+    pending = {} if initial else _imports(db, platform=True)
+    if not initial and not pending:
+        return False
+    refs = metric_corrections.platform_references(store, db)
+    replaced = metric_corrections.superseded_platform_refs(db, refs, None if initial else pending)
+    metric_corrections.retire_platform_reviews(store, db, replaced)
+    return bool(replaced)
+
+
 def _audit(store, db, initial, pending):
-    observations, citations = defaultdict(list), defaultdict(list)
+    observations = defaultdict(list)
     for group, record in daily_comparisons.observations(store, db):
         if initial or group in pending:
             observations[group].append(record)
-    for ref, row in metric_corrections.cited_readings(store, db):
-        group = (row.get("day"), basis(row))
-        if all(group) and (initial or group in pending):
-            citations[group].append((ref, row))
+    refs = metric_corrections.review_references(store, db)
+    citations = metric_corrections.citation_groups(db, refs, None if initial else pending)
 
     changed = initial and _stale_strategy(store, db)
     replaced = set()
@@ -102,7 +122,9 @@ def _audit(store, db, initial, pending):
 
 def reconcile(store, db):
     removals = comparison_scopes.pending(db, store.scope)
-    if not removals and not db.execute("SELECT 1 FROM metric_review_due LIMIT 1").fetchone():
+    if not removals and not db.execute(
+        "SELECT 1 FROM metric_review_due UNION ALL SELECT 1 FROM platform_review_due LIMIT 1"
+    ).fetchone():
         return
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
@@ -110,7 +132,9 @@ def reconcile(store, db):
         comparison_scopes.recover_removals(db, store.scope)
     initial = bool(db.execute("SELECT 1 FROM metric_review_due WHERE metric IS NULL").fetchone())
     pending = _imports(db)
-    if (initial or pending) and _audit(store, db, initial, pending):
+    platforms_changed = _audit_platforms(store, db)
+    if ((initial or pending) and _audit(store, db, initial, pending)) or platforms_changed:
         trial_attribution.advance_generation(db, store.scope["business_id"])
         trial_rollback.retire_cache(store, db)
     db.execute("DELETE FROM metric_review_due")
+    db.execute("DELETE FROM platform_review_due")

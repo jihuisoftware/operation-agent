@@ -610,6 +610,8 @@ AI 推荐按编辑器当前选中的写作场景筛选改稿、评分与写法�
 
 更正与回执、日报经验重算、旧试验与周判断停用、平台复盘依据撤下使用同一写事务。期间失败会整体回滚。`correct_sample_status` 只核对本次更正，不能用普通登记回执替代。本机保留更正明细，跨业务备份的指标只包含生效值。测试环境运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/trial_corrections_rollback.py` 需本地提交 `ef4d6e8b8d`。
 
+[平台复盘](planning/reviews.py)保存前用完整的同日同口径记录核对所引读数。后续补录时，[指标变更处理](metric_corrections.py)分别核对候选平台的当前结论和各期「平台特点」经验，按稿件或外部作品识别引用。较新采样或同刻冲突会暂停旧判断，保留原决定和依据。旧插件会消费日报回执，因此[升级复核](learning/metric_recovery.py)另存平台复盘待查编号，首次升级检查已有引用。测试环境运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/platform_review_updates_rollback.py` 验证升级、回退补录和再次打开。
+
 依据提示不改变交接和已发布作品登记的资格。旧登记、人工指标和网页核对仍按原稿与原试运营期处理。此记录只用于本主题回读，不纳入跨业务导出。测试环境执行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/trial_basis_rollback.py` 需本地基线 `47ad6c3286`。
 
 主题库的 `platform_source_changes` 只登记发生变更的资料编号和版本计数，删除后保留计数以识别同编号重建。正文、标题、网址、可见性或授权等变化会更新版本并使工作计划缓存失效。仅新增搜索词不触发换版。旧记录仍按可用性核对，无法追溯首次升级前的正文变化。旧插件运行期间也会触发已安装的 SQLite 记录规则，但旧插件自身不识别新版核对结果。测试环境运行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/platform_editions_rollback.py` 需本地提交 `5022ab7cb1`。

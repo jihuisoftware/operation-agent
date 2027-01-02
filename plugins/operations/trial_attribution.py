@@ -65,26 +65,33 @@ def advance_generation(db, business):
                   ON CONFLICT(kind,owner) DO UPDATE SET version=version+1""", (business,))
 
 
-def retire_findings(store, db, ids, reason):
+def findings(db, scope, *, platform_only=False):
+    rows = db.execute("""SELECT kind,data FROM directory.resources
+                       WHERE business_id=? AND json_extract(data,'$.topic_id')=?
+                       AND ((kind='candidate' AND json_array_length(data,'$.metric_ids')>0)
+                         OR (kind='experience' AND NOT coalesce(json_extract(data,'$.unverified_metric'),0)
+                           AND json_extract(data,'$.category') IN (?, '平台特点')))""",
+                      (scope["business_id"], scope["id"], None if platform_only else "内容实验"))
+    for kind, raw in rows:
+        item = json.loads(raw)
+        refs = set(item["metric_ids"]) if kind == "candidate" else {
+            r["id"] for r in item.get("evidence", []) if isinstance(r, dict) and r.get("content_id") and r.get("id")
+        }
+        if refs:
+            yield kind, item, refs
+
+
+def retire_findings(store, db, ids, reason, *, platform_only=False):
     from .operator_memory import save
 
     scope = store.scope
-    rows = db.execute("""SELECT kind,data FROM directory.resources
-                       WHERE business_id=? AND json_extract(data,'$.topic_id')=?
-                       AND (kind='candidate' OR (kind='experience'
-                         AND json_extract(data,'$.category') IN ('内容实验','平台特点')))""",
-                      (scope["business_id"], scope["id"])).fetchall()
-    for kind, raw in rows:
-        item = json.loads(raw)
+    for kind, item, refs in list(findings(db, scope, platform_only=platform_only)):
+        if ids.isdisjoint(refs):
+            continue
         if kind == "candidate":
-            if not ids.intersection(item.get("metric_ids", [])):
-                continue
             # save() keeps the cited conclusion in version history.
             item.update(metric_ids=[], conclusion=reason)
         else:
-            evidence = {r.get("id") for r in item.get("evidence", []) if isinstance(r, dict) and r.get("content_id")}
-            if item.get("unverified_metric") or not ids.intersection(evidence):
-                continue
             item.update(unverified_metric=True, guidance="observe", metric_change=reason)
         item["revision"] += 1
         save(db, scope["business_id"], kind, item)

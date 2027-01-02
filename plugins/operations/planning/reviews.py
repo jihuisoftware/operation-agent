@@ -75,6 +75,11 @@ def retrospective(store, db, day, due, metrics, result):
         from ..operator_experiments import comparable_refs
 
         refs = comparable_refs(prior, refs, measure)
+        if kind == "candidate" and refs:
+            from ..metric_corrections import superseded_platform_refs
+
+            if superseded_platform_refs(db, refs):
+                refs = []
         if prior.get("experiment"):
             row["comparisons"] = prior.get("comparisons", [])
             from ..operator_experiments import record_outcome

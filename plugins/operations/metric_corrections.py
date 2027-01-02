@@ -1,7 +1,9 @@
 """Retire advice when an import changes a cited reading. Keep the original comparisons."""
 
+from collections import defaultdict
 import json
 
+from . import trial_attribution
 from .metric_basis import basis
 from .metric_samples import instant
 
@@ -55,6 +57,17 @@ def _retire_trial(db, business, item, replaced):
     save(db, business, "experience", item)
 
 
+def platform_references(store, db):
+    return {ref for _, _, ids in trial_attribution.findings(db, store.scope, platform_only=True) for ref in ids}
+
+
+def retire_platform_reviews(store, db, replaced):
+    if replaced:
+        trial_attribution.retire_findings(
+            store, db, replaced, "试运营指标已更新或有冲突，原判断已停用", platform_only=True
+        )
+
+
 def retire_advice(store, db, incoming, identity, *, previous=None):
     """Run inside the successful metric insert, including operator-reported trials."""
     if not store.workspace:
@@ -62,34 +75,54 @@ def retire_advice(store, db, incoming, identity, *, previous=None):
     # Older clients leave this receipt pending. A failure here also rolls back
     # the metric, its receipt and any affected advice in the same transaction.
     db.execute("DELETE FROM metric_review_due WHERE metric=?", (identity,))
+    db.execute("DELETE FROM platform_review_due WHERE metric=?", (identity,))
     key = basis(incoming)
     if not key or not incoming.get("day"):
         return
     from .learning.daily_comparisons import invalidate
     invalidate(store, db, incoming["day"], key, identity, previous=previous)
     rows = list(_candidates(db, store.scope, incoming["day"]))
-    if not rows:
-        return
-    cited = {ref for _, _, ids in rows for ref in ids}
-    originals = db.execute(
-        "SELECT id,data FROM objects WHERE kind='metric' AND id IN (SELECT value FROM json_each(?))",
-        (json.dumps(list(cited)),),
-    )
-    replaced = {ref for ref, raw in originals if _replaces(json.loads(raw), incoming, key)}
+    platform = platform_references(store, db)
+    cited = platform | {ref for _, _, ids in rows for ref in ids}
+    replaced = {ref for ref, row in cited_readings(db, cited) if _replaces(row, incoming, key)}
+    retire_platform_reviews(store, db, replaced & platform)
     if previous is not None:
         replaced.add(previous["id"])
     retire_citations(store, db, replaced, rows)
 
 
-def cited_readings(store, db):
-    """Return the original ledger rows, including references beyond the six shown in a week."""
-    ids = {key for _, _, refs in _candidates(db, store.scope, "") for key in refs}
+def review_references(store, db):
+    """Include references beyond the six shown in a week."""
+    return {key for _, _, refs in _candidates(db, store.scope, "") for key in refs}
+
+
+def cited_readings(db, ids):
     if ids:
         for key, raw in db.execute(
             "SELECT id,data FROM objects WHERE kind='metric' AND id IN (SELECT value FROM json_each(?))",
             (json.dumps(list(ids)),),
         ):
             yield key, json.loads(raw)
+
+
+def citation_groups(db, refs, groups=None):
+    citations = defaultdict(list)
+    for ref, row in cited_readings(db, refs):
+        group = (row.get("day"), basis(row))
+        if all(group) and (groups is None or group in groups):
+            citations[group].append((ref, row))
+    return citations
+
+
+def superseded_platform_refs(db, refs, groups=None):
+    """Review inputs can omit a later sample outside the bounded planning window."""
+    from .feedback import samples
+
+    replaced = set()
+    for (day, key), originals in citation_groups(db, refs, groups).items():
+        current = (sample for _, sample in samples(db, day, only=key))
+        replaced.update(replacements(originals, current, key))
+    return replaced
 
 
 def replacements(originals, samples, key):
