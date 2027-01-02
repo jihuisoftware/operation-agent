@@ -1,5 +1,6 @@
 """Versioned business direction. Decisions are pinned when the task is registered."""
 
+from contextlib import nullcontext
 from datetime import date
 import json
 
@@ -105,15 +106,15 @@ def effective(row, day):
     return {"revision": row["revision"], **{k: row[k] for k in fields if row.get(k)}}
 
 
-def context(store, day):
+def context(store, day, *, db=None):
     if not store.workspace:
         return {}
-    with store.connection() as db:
+    with store.connection() if db is None else nullcontext(db) as connection:
         task = getattr(store, "plan_task_id", None)
         if task:
-            target = db.execute(
+            target = connection.execute(
                 "SELECT data FROM operator_targets WHERE task_id=?", (task,)
             ).fetchone()
             if target:
                 return json.loads(target[0]).get("objectives", {})
-        return effective(read(db, store.scope["business_id"]), day)
+        return effective(read(connection, store.scope["business_id"]), day)

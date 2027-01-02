@@ -328,6 +328,15 @@ def verified_trials(db, scope, day):
     return list(islice(filter(verified, candidates), 6))
 
 
+def account_trials(db, scope, day, platform, account):
+    """Keep checked revisions local while projecting only the two comparable readings."""
+    if not account:
+        return []
+    rows = verified_trials(db, scope, day)
+    return [(row["revision"], trial) for row, trial in zip(rows, trial_inputs(rows), strict=True)
+            if all(o.get("platform") == platform and o.get("account_id") == account for o in trial["observations"])]
+
+
 def trial_inputs(rows):
     return [
         {

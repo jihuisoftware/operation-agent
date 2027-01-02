@@ -478,18 +478,12 @@ def allocate_trial(store, policy, day, entries):
     )
     if remaining <= 0:
         return [e for e in entries if e[1] != "content"]
-    from .planning.trials import choose
+    from .planning.trials import choose, content_reserved
 
     candidate = choose(store, day, trials)
     if candidate:
         with store.connection() as db:
-            locked = db.execute(
-                "SELECT 1 FROM operator_tasks t WHERE t.day=? AND epoch=? AND stage='content' "
-                f"AND (state!='ready' OR instruction!='' OR {experiment_assignment.HUMAN_CHOICE}) AND NOT EXISTS "
-                "(SELECT 1 FROM runs r WHERE r.stage=t.stage AND r.day=t.day AND r.slot=t.slot)",
-                (day, store.scope["run_epoch"]),
-            ).fetchone()
-            if locked:
+            if content_reserved(db, day, store.scope["run_epoch"]):
                 return entries
             prior = db.execute(
                 "SELECT 1 FROM runs WHERE day=? AND stage='trial' AND slot=?",

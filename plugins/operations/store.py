@@ -209,18 +209,15 @@ class Store:
             data.update(business_id=self.scope["business_id"], topic_id=self.scope["id"])
         return data
 
-    def put(self, kind, data, identity=None, *, report_detail=None, organization_plan=None):
+    def put(self, kind, data, identity=None, *, report_detail=None, organization_plan=None, trial_review=None):
         data = self._record(data)
         if kind=='content' and getattr(self,'assistant_draft_request',None):
             data['require_operator_release']=True
         identity = identity or uuid.uuid4().hex
         with self.connection() as db:
-            from .folder_files import KINDS, image_record_key, queue
-            if self.workspace and (kind == "metric" or (kind in KINDS and kind != 'asset')):
-                # Reserve both databases before checking advice or the shared folder binding.
-                db.execute('BEGIN IMMEDIATE')
-            key = image_record_key(db, kind, identity, data) if kind in ('asset','source_image') else identity
-            changed = db.execute("INSERT OR IGNORE INTO objects VALUES (?,?,?,?)", (key, kind, encoded(data), now_iso())).rowcount
+            from .folder_files import queue
+            from .store_writes import insert
+            key, changed = insert(self, db, kind, identity, data, trial_review)
             if changed and organization_plan is not None:
                 organization_plan.commit(db, kind)
             if changed and report_detail is not None:

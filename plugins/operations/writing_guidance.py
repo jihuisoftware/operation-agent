@@ -29,14 +29,10 @@ def _research(store, db, policy, platform, day):
 
 def _trials(store, db, platform, day):
     account = account_identity(db, store.scope["account"], platform)
-    if not account:
-        return [], []
-    rows = operator_experiments.verified_trials(db, store.scope, day)
     items, refs = [], []
-    for row, trial in zip(rows, operator_experiments.trial_inputs(rows), strict=True):
-        if all(o.get("platform") == platform and o.get("account_id") == account for o in trial["observations"]):
-            items.append({k: trial[k] for k in ("variable", "metric", "guidance")})
-            refs.append((row["id"], row["revision"], trial["observations"]))
+    for revision, trial in operator_experiments.account_trials(db, store.scope, day, platform, account):
+        items.append({k: trial[k] for k in ("variable", "metric", "guidance")})
+        refs.append((trial["id"], revision, trial["observations"]))
     return items, refs
 
 

@@ -202,32 +202,23 @@ def study(store, policy, day):
 
 
 def trial(store, policy, day):
-    from .model import generate
-    from .operator_memory import records
+    from .outcomes import StageSkipped
+    from .planning import trial_drafts, trials
     from .platform_evidence import project
 
     key = store.daily_slot.removeprefix("operator:trial:")
     with store.connection() as db:
         db.execute("BEGIN")
-        row = next(
-            (
-                r
-                for r in records(db, store.scope["business_id"], "candidate")
-                if r["id"] == key
-                and r["status"] == "trial"
-                and r["topic_id"] == store.scope["id"]
-            ),
-            None,
-        )
-        if row:
+        row = trials.current(store, db, key)
+        if row["platform"] == "xiaohongshu":
             row = project(db, policy, day, row)
-    from .outcomes import StageSkipped
+            pending = None
+        else:
+            pending = trial_drafts.prepare(store, db, day, row, policy)
+    if pending is not None:
+        return pending.generate(store, policy)
 
-    if not row:
-        raise StageSkipped("平台试运营已停止")
-    from .planning.trials import confirm
-
-    confirm(store, day, row)
+    trials.confirm(store, day, row)
     if row["account"] != "人工发布":
         from .operator_targets import account_identity
 
@@ -235,85 +226,38 @@ def trial(store, policy, day):
             current = account_identity(db, store.scope["account"], row["platform"])
         if not current or current != row["account"]:
             raise StageSkipped("试运营账号已变化，请在运营平台重新确认")
-    if row["platform"] == "xiaohongshu":
-        from .workflow import produce
-        from .content_release import manuscript
+    from .workflow import produce
+    from .content_release import manuscript
 
-        store.plan_instruction = (
-            getattr(store, "plan_instruction", "") or row["trial_task"]
-        )
-        store.trial_research = {
-            "findings": row.get("findings", [])[:5],
-            "unknowns": row.get("unknowns", []),
-            "previous_review": row.get("conclusion", ""),
-        }
-        store.daily_writing = True
-        produced = produce(store, policy, day, store.policy()[0])
-        if not isinstance(produced, dict) or not produced.get("content_id"):
-            raise ValueError("试运营稿件尚未通过内容生成阶段")
-        draft = manuscript(store, produced["content_id"])
-        store.put(
-            "platform_draft",
-            {
-                "title": draft["title"],
-                "body": draft["body"],
-                "platform": row["platform"],
-                "day": day,
-                "account": row["account"],
-                "candidate_id": key,
-                "trial_started": row["started"],
-                "review_on": row["review_on"],
-                "content_id": produced["content_id"],
-            },
-            "trial:" + key + ":" + day,
-        )
-        return "小红书试运营稿已进入稿件审核与排期流程"
-    from .writing_style import WRITING_RULES, DRAFT_RULES
-    from .writing_preferences import instructions, snapshot
-
-    skill = snapshot(store, policy, row["platform"], text=getattr(store, "plan_instruction", "") or row["trial_task"])
-
-    result = generate(
-        store,
-        policy,
-        day,
-        WRITING_RULES + DRAFT_RULES + "按目标平台习惯和试运营任务生成可供人工审核的平台样稿，返回 title、body、metric。"
-        "metric 写明复盘时要观察的指标。结合目标受众、近期平台研读和前次复盘，未核实的信息不要写入正文。",
-        {
-            "platform": row["platform"],
-            "task": getattr(store, "plan_instruction", "") or row["trial_task"],
-            "style": policy["style"],
-            "writing_skill": instructions(skill),
-            "evidence": row["reason"],
-            "findings": row.get("findings", [])[:8],
-            "unknowns": row.get("unknowns", []),
-            "prior_conclusion": row.get("conclusion", ""),
-            "audience": row.get("audience"),
-            "metric": row.get("metric"),
-            "goal": policy["goal"],
-            "brand": policy["brand"],
-        },
+    store.plan_instruction = (
+        getattr(store, "plan_instruction", "") or row["trial_task"]
     )
-    if not all(
-        isinstance(result.get(k), str) and result[k].strip()
-        for k in ("title", "body", "metric")
-    ):
-        raise ValueError("试运营样稿缺少标题、正文或复盘指标")
+    store.trial_research = {
+        "findings": row.get("findings", [])[:5],
+        "unknowns": row.get("unknowns", []),
+        "previous_review": row.get("conclusion", ""),
+    }
+    store.daily_writing = True
+    produced = produce(store, policy, day, store.policy()[0])
+    if not isinstance(produced, dict) or not produced.get("content_id"):
+        raise ValueError("试运营稿件尚未通过内容生成阶段")
+    draft = manuscript(store, produced["content_id"])
     store.put(
         "platform_draft",
         {
-            **{field: result[field].strip() for field in ("title", "body", "metric")},
-            "writing_skill": {k: v for k, v in skill.items() if k != "examples"},
-            "trial_started": row["started"],
+            "title": draft["title"],
+            "body": draft["body"],
             "platform": row["platform"],
             "day": day,
             "account": row["account"],
-            "review_on": row["review_on"],
             "candidate_id": key,
+            "trial_started": row["started"],
+            "review_on": row["review_on"],
+            "content_id": produced["content_id"],
         },
         "trial:" + key + ":" + day,
     )
-    return "试运营样稿已保存，等待人工审核"
+    return "小红书试运营稿已进入稿件审核与排期流程"
 
 
 def browse(store, policy, day):
@@ -333,7 +277,26 @@ def browse(store, policy, day):
     return f"浏览完成，取得 {result['succeeded']} 条资料"
 
 
-def memory_input(store, day, instruction, data):
+def _business_context(store, db):
+    from .business_assistant import profile
+
+    # Resolve current labels by the immutable owner IDs without rebinding a live session.
+    scope = store.scope
+    if db is None:
+        current = store.workspace.resolve(scope["business_id"], scope["id"])
+        name, topic = current["business_name"], current["name"]
+        with store.workspace.connection() as connection:
+            assistant = profile(connection, scope["business_id"])
+    else:
+        name, topic = db.execute("""SELECT b.name,t.name FROM directory.topics t
+                                  JOIN directory.businesses b ON t.business_id=b.id WHERE b.id=? AND t.id=?""",
+                                 (scope["business_id"], scope["id"])).fetchone()
+        assistant = profile(db, scope["business_id"])
+    return {"assistant_style": assistant.get("style", ""), "business_id": scope["business_id"],
+            "name": name, "topic_id": scope["id"], "topic": topic}
+
+
+def memory_input(store, day, instruction, data, *, db=None):
     import json
     from .operator_memory import retrieve
 
@@ -344,7 +307,7 @@ def memory_input(store, day, instruction, data):
     ):
         return data
     query = instruction + " " + json.dumps(data, ensure_ascii=False)[:3000]
-    memory = retrieve(store, day, query, platform=data.get("platform", ""))
+    memory = retrieve(store, day, query, platform=data.get("platform", ""), db=db)
     note = getattr(store, "plan_instruction", "")
     from .operator_experiments import lessons
 
@@ -354,23 +317,10 @@ def memory_input(store, day, instruction, data):
         else []
     )
     from .operating_goals import context as objectives
-    # A Store can outlive configuration or a rename. Resolve labels by its original IDs,
-    # without changing the account or run epoch pinned to the live session.
-    scope = store.workspace.resolve(store.scope["business_id"], store.scope["id"])
-    from .business_assistant import profile
-    with store.workspace.connection() as db:
-        assistant=profile(db,scope["business_id"])
-    context = {
-        "assistant_style":assistant.get("style",""),
-        "business_id": scope["business_id"],
-        "name": scope["business_name"],
-        "topic_id": scope["id"],
-        "topic": scope["name"],
-    }
     return {
         **data,
-        "business_context": context,
-        "objectives":objectives(store,day),
+        "business_context": _business_context(store, db),
+        "objectives": objectives(store, day, db=db),
         **(
             {
                 "evidence_rule": "资料类型按来源线索初筛。标为 stale 的内容须重新核实，不能直接作为当前规则或承诺。"

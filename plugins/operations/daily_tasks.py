@@ -64,20 +64,25 @@ def record_draft(store, db, row):
 
 
 def manuscripts(store, day):
-    # Root versions count once, even if a child later needs a new cover or is published.
     with store.connection() as db:
-        rows = db.execute(
-            """SELECT id,json_extract(data,'$.revision_root_id') AS root,json_extract(data,'$.selected_topic.title') AS topic,
-            json_extract(data,'$.title') AS title,json_extract(data,'$.ready') AS ready,json_extract(data,'$.state') AS state,
-            json_extract(data,'$.review_pending') AS pending,
-            json_extract(data,'$.automatic_review.approved') IS NOT NULL AS decided
-            FROM objects WHERE kind='content' AND json_extract(data,'$.day')=?
-            AND (json_extract(data,'$.production_input') IS NOT NULL OR json_extract(data,'$.manual')=1) AND json_extract(data,'$.debug_id') IS NULL
-            AND coalesce(json_extract(data,'$.draft_mode'),'reuse')!='new_variant'
-            AND NOT EXISTS(SELECT 1 FROM objects root WHERE root.id=json_extract(objects.data,'$.revision_root_id')
-                AND (json_extract(root.data,'$.debug_id') IS NOT NULL OR json_extract(root.data,'$.draft_mode')='new_variant'))""",
-            (day,),
-        ).fetchall()
+        db.execute("BEGIN")
+        return manuscripts_in(db, day)
+
+
+def manuscripts_in(db, day):
+    # Root versions count once, even if a child later needs a new cover or is published.
+    rows = db.execute(
+        """SELECT id,json_extract(data,'$.revision_root_id') AS root,json_extract(data,'$.selected_topic.title') AS topic,
+        json_extract(data,'$.title') AS title,json_extract(data,'$.ready') AS ready,json_extract(data,'$.state') AS state,
+        json_extract(data,'$.review_pending') AS pending,
+        json_extract(data,'$.automatic_review.approved') IS NOT NULL AS decided
+        FROM objects WHERE kind='content' AND json_extract(data,'$.day')=?
+        AND (json_extract(data,'$.production_input') IS NOT NULL OR json_extract(data,'$.manual')=1) AND json_extract(data,'$.debug_id') IS NULL
+        AND coalesce(json_extract(data,'$.draft_mode'),'reuse')!='new_variant'
+        AND NOT EXISTS(SELECT 1 FROM objects root WHERE root.id=json_extract(objects.data,'$.revision_root_id')
+            AND (json_extract(root.data,'$.debug_id') IS NOT NULL OR json_extract(root.data,'$.draft_mode')='new_variant'))""",
+        (day,),
+    ).fetchall()
     # Historical runs also saved a negative decision on review errors. Without
     # a decision, an interrupted check must still be able to resume its draft.
     used = {
@@ -89,17 +94,16 @@ def manuscripts(store, day):
         for row in rows
         if row["ready"] or (row["state"] in ("needs_review", "pending_review") and (row["decided"] or not row["pending"]))
     }
-    with store.connection() as db:
-        # Declining a draft must not immediately trigger an automatic rewrite of the same topic.
-        for title, in db.execute("""SELECT coalesce(json_extract(data,'$.selected_topic.title'),json_extract(data,'$.title'))
-                                   FROM objects WHERE kind='declined_content' AND json_extract(data,'$.day')=?""", (day,)):
-            used.add(title.strip().casefold())
-        for row in db.execute(
-            "SELECT json_extract(data,'$.root'),json_extract(data,'$.topic') FROM objects WHERE kind='daily_draft' AND json_extract(data,'$.day')=?",
-            (day,),
-        ):
-            completed.add(row[0])
-            used.add(row[1].strip().casefold())
+    # Declining a draft must not immediately trigger an automatic rewrite of the same topic.
+    for title, in db.execute("""SELECT coalesce(json_extract(data,'$.selected_topic.title'),json_extract(data,'$.title'))
+                               FROM objects WHERE kind='declined_content' AND json_extract(data,'$.day')=?""", (day,)):
+        used.add(title.strip().casefold())
+    for row in db.execute(
+        "SELECT json_extract(data,'$.root'),json_extract(data,'$.topic') FROM objects WHERE kind='daily_draft' AND json_extract(data,'$.day')=?",
+        (day,),
+    ):
+        completed.add(row[0])
+        used.add(row[1].strip().casefold())
     return completed, used
 
 
