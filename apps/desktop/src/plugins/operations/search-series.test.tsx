@@ -20,7 +20,7 @@ const timing: SearchTiming = {
   review: 'c'.repeat(64), series_limit: 12
 }
 
-function setup() {
+function setup(protectedReceipt = false) {
   vi.useFakeTimers()
   vi.setSystemTime(due * 1000 - 60000)
   const guest = Object.assign(new EventTarget(), { getURL: () => 'https://books.example/' }) as unknown as Guest
@@ -30,14 +30,14 @@ function setup() {
   const next = { ...timing, booking: { id: 'second', at: '09:15', day, due: due + 900, state: 'waiting',
     remaining: [], completed: [{at: '09:00', count: 2}] } }
 
-  const api = vi.fn(async (action: string, _body: Record<string, unknown>) => action === 'schedule_series'
-    ? { revision: 5, ticket: first, timing: { ...timing, booking: {
+  const api = vi.fn(async (action: string, body: Record<string, unknown>) => action === 'schedule_series'
+    ? { revision: 5, ticket: first, request_id: typeof body.request_id === 'string' ? body.request_id : undefined, timing: { ...timing, booking: {
       id: 'first', at: '09:00', day, due, state: 'waiting', remaining: ['09:15'], completed: []
     } } }
     : { revision: 5, timing })
 
   function Form() {
-    const [value, setValue] = useState(timing)
+    const [value, setValue] = useState<SearchTiming>({ ...timing, supports_abandon:protectedReceipt })
 
     return <SearchSchedule api={api} busy={false} guest={guest} origin="https://books.example"
       pause={pause} revision={5} rule={{path:'/find',parameter:'q',layout:'article'}}
@@ -82,6 +82,24 @@ it('does not guess a new ticket when the result never returns', async () => {
   const { run } = await dispatchFirst()
   await act(() => vi.advanceTimersByTimeAsync(960000))
   expect(run).toHaveBeenCalledTimes(1)
+})
+
+it('requires the committed slot even if a response appears terminal', async () => {
+  const { run, accept } = await dispatchFirst()
+  expect(() => accept({ revision:5, timing })).toThrow('预约')
+  await act(() => vi.advanceTimersByTimeAsync(960000))
+  expect(run).toHaveBeenCalledTimes(1)
+})
+
+it('never acts on a successor for a different reservation even when all times match', async () => {
+  const { run, api, next } = setup(true)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认预约 2 次' })) })
+  await act(() => vi.advanceTimersByTimeAsync(60000))
+  const accept = run.mock.calls[0][0].accept!
+  expect(() => accept({ revision:5, ticket:second, previous_id:'unrelated', timing:next })).toThrow('预约')
+  await act(() => vi.advanceTimersByTimeAsync(960000))
+  expect(run).toHaveBeenCalledTimes(1)
+  expect(api).toHaveBeenCalledTimes(1)
 })
 
 it('rejects a shifted next time even when the response includes a ticket', async () => {

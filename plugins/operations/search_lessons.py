@@ -128,8 +128,11 @@ def _cleanup_key(lesson, body):
 
 def _finish(store, db, body, lesson, window) -> str | None:
     pending = lesson.get("pending")
-    if not pending and body["action"] == "cancel" and lesson.get("rejected_cleanup"):
-        if lesson["rejected_cleanup"] == _cleanup_key(lesson, body):
+    if not pending and body["action"] == "cancel":
+        if search_series.lost_receipt(lesson, body):
+            search_schedule.stop_waiting(lesson)
+            return None
+        if lesson.get("rejected_cleanup") and lesson["rejected_cleanup"] == _cleanup_key(lesson, body):
             del lesson["rejected_cleanup"]
             return None
     if not pending or access.client_attempt(pending) != body["attempt"]:
@@ -228,6 +231,8 @@ def _change(store, db, body, lesson, window, key):
 
 def _extra_fields(action, body):
     extra = set()
+    if isinstance(action, str) and action in search_schedule.CREATE and "request_id" in body:
+        extra.add("request_id")
     if action == "probe" and "repair_version" in body:
         extra.add("repair_version")
     if isinstance(action, str) and (action in access.INTERACTIVE or action in article_lessons.FIELDS):
@@ -269,7 +274,7 @@ def _apply(store, db, body, lesson, window, key, origin, response):
         search_schedule.recheck(store, db, body, lesson)
     if action in ("begin", "probe", "schedule_begin", "schedule_next"):
         response.update(_begin(store, db, body, lesson, window))
-    elif action in ("schedule_create", "schedule_series", "schedule_reading", "schedule_cancel"):
+    elif action in search_schedule.MANAGE:
         response.update(search_schedule.manage(store, db, body, lesson))
     elif action == "gate":
         response.update(access.gate(store, db, body, lesson, window))
@@ -280,7 +285,7 @@ def _apply(store, db, body, lesson, window, key, origin, response):
         if action == "finish" and "links" in body:
             response["article_choices"] = article_navigation.choices(store, db, lesson, body, origin, booking=booking)
         if action == "finish" and pending.get("series"):
-            response.update(search_series.advance(lesson, body["ids"], search_schedule.now(), response.get("article_choices", [])))
+            response.update(search_series.advance(lesson, body, search_schedule.now(), response.get("article_choices", [])))
         if action == "suggest":
             response["suggestion"] = {"rule": body["rule"], "count": body["count"]}
         return changed, rejected
@@ -317,7 +322,7 @@ def request(store, body):
                 db.execute("""INSERT INTO directory.search_lessons VALUES (?,?,?,?,?)
                               ON CONFLICT(topic,account,site) DO UPDATE SET revision=excluded.revision,data=excluded.data""",
                            (*key, revision, json.dumps(lesson)))
-        if changed or action in ("status", "finish", "schedule_create", "schedule_series", "schedule_reading", "schedule_cancel", "history", "article_list_clear"):
+        if changed or action in search_schedule.MANAGE or action in ("status", "finish", "history", "article_list_clear"):
             response.update(search_schedule.timing(store, db, response.get("session"), lesson, revision))
         result = {**response, **versions.public(lesson), **article_lessons.view(lesson), "revision": revision}
     # A valid but unsuccessful trial is terminal. Commit the outcome and release

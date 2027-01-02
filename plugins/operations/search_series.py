@@ -39,7 +39,7 @@ def valid(lesson, item, body):
 
 
 def clear(item):
-    for field in ("proof", "seen", "remaining", "term"):
+    for field in ("proof", "seen", "remaining", "term", "cleanup"):
         item.pop(field, None)
 
 
@@ -53,8 +53,19 @@ def project(item, result):
         result["stopped"] = item["stopped"]
 
 
-def advance(lesson, ids, stamp, choices):
+def _successor_key(lesson, item, body):
+    # Bind to the new slot too, even if an older build later rotates it without clearing this field.
+    return identity("successor", lesson["salt"], item["id"], body["worker"], body["attempt"])
+
+
+def lost_receipt(lesson, body):
+    item = lesson.get("booking")
+    return (item and item["state"] == "waiting" and item.get("cleanup") == _successor_key(lesson, item, body))
+
+
+def advance(lesson, body, stamp, choices):
     item = lesson["booking"]
+    ids = body["ids"]
     seen = set(item["seen"])
     hits = [identity(lesson["salt"], key) for key in ids]
     added = len(set(hits) - seen)
@@ -74,11 +85,13 @@ def advance(lesson, ids, stamp, choices):
         return {}
     # Never expose future tickets on status, lost responses, or cancelled attempts.
     ticket = uuid4().hex
+    previous = item["id"]
     item.pop("count")
     item["remaining"].pop(0)
     item.update(**slot, id=uuid4().hex, until=slot["due"] + 60, state="waiting", seen=sorted(seen.union(hits)))
+    item["cleanup"] = _successor_key(lesson, item, body)
     item["proof"] = _proof(item, ticket, item["term"])
-    return {"ticket": ticket}
+    return {"ticket": ticket, "previous_id": previous}
 
 
 def summary(item):

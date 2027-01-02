@@ -10,7 +10,8 @@ import { lessonService } from './search-service.mjs'
 const origin = 'https://timer.example'
 const materials = process.argv.includes('--materials')
 const reading = process.argv.includes('--reading')
-const series = reading || materials || process.argv.includes('--series')
+const lost = process.argv.includes('--lost-series')
+const series = lost || reading || materials || process.argv.includes('--series')
 
 async function saveMaterial(service) {
   const call = service.api
@@ -121,6 +122,15 @@ try {
     assert.equal(path,'/workspaces/search-lesson')
     actions.push(body.action)
     const result=await api.send(body)
+    if (lost && body.action === 'schedule_create') {
+      assert.equal(result.request_id,body.request_id)
+      throw new Error('预约回执中断')
+    }
+    if (lost && body.action === 'finish') {
+      assert.equal(result.previous_id,approved.timing.booking.id)
+      assert.equal(result.timing.booking.state,'waiting')
+      throw new Error('结果回执中断')
+    }
     if (body.action === 'schedule_pin' && body.enabled) throw new Error('模拟丢失复用回执')
     if(['schedule_create','schedule_series','schedule_reading'].includes(body.action)) approved=result
     return result
@@ -149,11 +159,21 @@ try {
     await click('核对预约')
     assert.match(await panel.getByRole('dialog').textContent(), /timer.example\/find\?q=山茶/)
     await click(multiple ? (reading ? '确认预约 2 次' : '确认预约 4 次') : '确认预约一次')
+    if (lost && !multiple) {
+      await panel.getByText(/预约未确认，本窗口不会执行/).waitFor()
+      return
+    }
     await panel.getByText(/已预约/).waitFor()
     assert.equal(approved.timing.booking.due*1000,target)
   }
   await book()
-  await click('取消预约')
+  if (lost) {
+    await click('暂停并收起')
+    await click('学习搜索')
+    await panel.getByLabel('搜索关键词').fill('山茶')
+    assert.equal(actions.filter(a => a === 'schedule_abandon').length,1)
+    assert.equal((await api.api('status')).timing.booking.state,'cancelled')
+  } else await click('取消预约')
   await panel.getByRole('button',{name:'预约今日搜索'}).waitFor()
   await book(series)
   const plan=JSON.stringify(await api.send({dailySchedule}))
@@ -163,14 +183,30 @@ try {
     await wait(Math.min(4000,target-3000-Date.now()))
   }
   assert.equal(requests.length,1)
-  await panel.getByText('已核对 1 条结果。',{exact:true}).waitFor({timeout:20000})
+  await panel.getByText(lost ? '预约结果未确认，请重新打开学习搜索核对记录' : '已核对 1 条结果。',{exact:true}).waitFor({timeout:20000})
   const dispatch = series ? 'schedule_next' : 'schedule_begin'
   assert.equal(actions.filter(action=>action===dispatch).length,1)
   assert.equal(requests.length,2)
   assert.ok(requests[1].time>=target)
   assert.equal(new URL(requests[1].url).searchParams.get('q'),'山茶')
   assert.match(JSON.stringify(await api.send({dailySchedule})),/收到 1 条结果/)
-  if (reading) {
+  if (lost) {
+    await click('学习搜索')
+    await panel.getByRole('button',{name:'预约今日搜索'}).waitFor()
+    const current = await api.api('status')
+    assert.equal(current.timing.booking.state,'cancelled')
+    assert.deepEqual(current.timing.booking.completed,[{at:clock,count:1}])
+    assert.equal(current.ticket,undefined)
+    assert.equal(actions.filter(a => a === 'cancel').length,1)
+    assert.equal(actions.filter(a => a === 'finish').length,1)
+    while (Date.now() < target + 62000) {
+      await api.api('status')
+      await wait(Math.min(4000,target+62000-Date.now()))
+    }
+    assert.equal(requests.length,2)
+    assert.equal(actions.filter(a => a === dispatch).length,1)
+    console.log('two dropped acknowledgements, one scheduled GET, one committed count, no second dispatch')
+  } else if (reading) {
     while (Date.now() < target + 57000) {
       await api.api('status')
       await wait(Math.min(4000, target + 57000 - Date.now()))

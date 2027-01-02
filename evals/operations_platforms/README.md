@@ -6,6 +6,7 @@
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search.mjs
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs --series
+HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs --lost-series
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs --materials
 HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-schedule.mjs --reading
 "$__HERMES_TEST_PYTHON" -B evals/operations_platforms/search_series_rollback.py
@@ -21,6 +22,8 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-sch
 `--materials` 先用合成正文执行一次教学、验证和入库。头一轮命中该网址，第二轮换成另外两个结果，第三轮只对调顺序。完成后从原面板核对头一轮的资料。故意丢失复用响应，重新查询后取消复用。预期两次标记操作都只提交一次，没有另外的站点请求，仍只有一条正文读取和一次扣次。
 
 [前台预约](search-schedule.mjs)在离线 Chrome 中加载真实搜索面板，使用本地控件替身、合成网页和临时业务库。先登记两次不同结果的试跑，再由面板取消一次预约、重新预约。按真实时钟等到下一个至少还有 12 秒的整分钟。到点前不能发起搜索，之后只能发送一次指定关键词的 GET，今日计划显示一条结果，未读取正文或保存资料。无需账号，不发送外部请求。
+
+`--lost-series` 单独运行。在临时业务库已提交后，分别丢掉首次预约与分时搜索结果的响应。重新打开学习面板，核对首次预约已取消、后一次仅保留一条完成记录，等过下一时刻后检查没有多发请求。另用 `scripts/run_tests.sh tests/plugins/test_operations_search_interruption.py` 验证撤销与领取竞争。执行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/search_interruption_rollback.py` 需本地有 `e0e44b4dbb`，五个进程使用同一临时库，覆盖回退后旧请求迟到和重启后的原请求撤销。
 
 [脚本](search.mjs)用 esbuild 打包并压缩实际桌面读取器，在 Playwright 新建的无头 Chrome 实例中执行。十三个演示域名使用本地拦截返回 HTML。页面只接受本站首页与搜索页的 GET 请求，其余请求一律中止。不需要登录、模型凭据或正在运行的 Gateway。
 

@@ -16,9 +16,12 @@ FIELDS = {
     "schedule_reading": {"revision", "keyword", "times", "review"},
     "schedule_next": {"revision", "keyword", "mode", "ticket", "guard_version"},
     "schedule_create": {"revision", "keyword", "at", "review"},
+    "schedule_abandon": {"revision", "request_id", "review"},
     "schedule_cancel": {"revision", "id"},
     "schedule_begin": {"revision", "keyword", "mode", "ticket", "guard_version"},
 }
+CREATE = {"schedule_create", "schedule_series", "schedule_reading"}
+MANAGE = CREATE | {"schedule_cancel", "schedule_abandon"}
 STALE = "预约或授权条件已变化，请重新核对今日搜索"
 LABELS = {"waiting": "等待原窗口执行", "running": "执行中", "expired": "已过期，未补跑",
           "cancelled": "已取消", "failed": "未完成", "blocked": "条件变化，已停止", "takeover": "已接管",
@@ -62,7 +65,7 @@ def timing(store, db, session, lesson, revision):
     item = lesson.get("booking", {})
     context = _review(store, db, session, lesson, revision, day)
     info = dict(day=day, zone=policy["timezone"], start=policy["work_start"], end=policy["work_end"],
-                series_limit=search_series.MAX_TIMES, supports_list=search_reading.enabled(lesson),
+                series_limit=search_series.MAX_TIMES, supports_list=search_reading.enabled(lesson), supports_abandon=True,
                 slots=policy["times"]["research"], review=identity(context, item.get("id"), item.get("state")))
     if item and item["day"] == day:
         info["booking"] = public(item, stamp)
@@ -83,16 +86,32 @@ def _due(info, at):
     return int(planned.timestamp())
 
 
+def _creation_key(item, body):
+    request = body["request_id"]
+    if not isinstance(request, str) or not re.fullmatch(r"[a-f0-9]{32}", request):
+        raise ValueError(STALE)
+    return identity("create", item["id"], body["session"], body["worker"], body["review"], request)
+
+
+def _withdraw(body, lesson):
+    item = lesson.get("booking")
+    if not item or item["state"] != "waiting":
+        raise ValueError(STALE)
+    if body["action"] == "schedule_abandon":
+        if item.get("cleanup") != _creation_key(item, body):
+            raise ValueError(STALE)
+    elif item["id"] != body["id"]:
+        raise ValueError(STALE)
+    stop_waiting(lesson)
+    return {}
+
+
 def manage(store, db, body, lesson):
     from .search_lessons import _input
     from .search_lesson_versions import require_idle
 
-    if body["action"] == "schedule_cancel":
-        item = lesson.get("booking")
-        if not item or item["id"] != body["id"] or item["state"] != "waiting":
-            raise ValueError(STALE)
-        stop_waiting(lesson)
-        return {}
+    if body["action"] not in CREATE:
+        return _withdraw(body, lesson)
     info = timing(store, db, body["session"], lesson, body["revision"]).get("timing")
     if not info or body["review"] != info["review"] or web_control.block_reason(db):
         raise ValueError(STALE)
@@ -109,6 +128,8 @@ def manage(store, db, body, lesson):
     context = _review(store, db, body["session"], lesson, body["revision"], info["day"])
     item = dict(id=uuid4().hex, batch=uuid4().hex, day=info["day"], at=at, due=due, until=due + 60,
                 state="waiting", session=body["session"], review=context)
+    if "request_id" in body:
+        item["cleanup"] = _creation_key(item, body)
     if body["action"] == "schedule_reading":
         if not info["supports_list"]:
             raise ValueError(STALE)
@@ -121,7 +142,7 @@ def manage(store, db, body, lesson):
         item["proof"] = identity(ticket, body["keyword"], context, due)
     lesson.pop("picked", None)
     lesson["booking"] = item
-    return {"ticket": ticket}
+    return {"ticket": ticket, **({"request_id": body["request_id"]} if "request_id" in body else {})}
 
 
 def _current(store, db, item, lesson, revision, session):
@@ -143,6 +164,7 @@ def consume(store, db, body, lesson):
             or not search_series.valid(lesson, item, body)):
         raise ValueError(STALE)
     item.pop("proof")
+    item.pop("cleanup", None)
     item.update(state="running", until=now() + 30)
 
 

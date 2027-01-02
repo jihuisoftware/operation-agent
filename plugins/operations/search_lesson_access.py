@@ -113,7 +113,7 @@ def deselect(db, selected):
             WHERE topic!=? AND json_type(data,'$.booking.shortlist')='array'""", (selected,))
         db.execute("""UPDATE search_lessons SET data=json_remove(
             json_set(data,'$.booking.state','cancelled'),'$.booking.proof','$.booking.seen',
-            '$.booking.remaining','$.booking.term')
+            '$.booking.remaining','$.booking.term','$.booking.cleanup')
             WHERE topic!=? AND json_extract(data,'$.booking.state')='waiting'""", (selected,))
 
     rows = db.execute("""SELECT l.topic,l.account,l.site,l.data,a.worker,a.command_id

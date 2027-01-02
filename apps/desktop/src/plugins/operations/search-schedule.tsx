@@ -29,6 +29,7 @@ export interface SearchTiming {
   slots: string[]
   series_limit?: number
   supports_list?: boolean
+  supports_abandon?: boolean
   review: string
   booking?: Booking
 }
@@ -40,6 +41,8 @@ export interface ScheduledSearch {
 }
 
 interface Reply {
+  request_id?: string
+  previous_id?: string
   materials?: SearchMaterial[]
   revision: number
   timing?: SearchTiming
@@ -86,6 +89,8 @@ export function SearchSchedule({ guest, origin, rule, revision, word, busy, timi
   const [keep, setKeep] = useState(false)
   const [times, setTimes] = useState([timing.slots[0] ?? ''])
   const [confirm, setConfirm] = useState<Review>()
+  const [armed, setArmed] = useState<string>()
+  const [unconfirmed, setUnconfirmed] = useState(false)
   const stop = useRef<((reason: 'leave' | 'withdraw' | 'unmount') => void) | undefined>(undefined)
   const item = timing.booking
 
@@ -131,7 +136,7 @@ export function SearchSchedule({ guest, origin, rule, revision, word, busy, timi
     if (!booking || choice.keep !== Boolean(booking.list_group) || !ticket || ticket === previousTicket || !/^[a-f0-9]{32}$/.test(ticket) ||
       booking.state !== 'waiting' || reply.revision !== revision || !checkTime(booking, timing, choice.times[index]) ||
       !matchesSeries(booking, choice.times, index)) {
-      if (booking?.state === 'waiting') { abandon(booking.id) }
+      if (index > 0 && !timing.supports_abandon && booking?.state === 'waiting') { abandon(booking.id) }
       throw new Error(stale)
     }
 
@@ -143,12 +148,23 @@ export function SearchSchedule({ guest, origin, rule, revision, word, busy, timi
       if (invalid || accepted) { throw new Error(stale) }
       accepted = true
 
-      if (result.timing?.booking?.state === 'waiting') { arm(choice, result, index + 1, ticket) }
+      const next = result.timing?.booking
+
+      if (next?.state === 'waiting') {
+        if (timing.supports_abandon && result.previous_id !== booking.id) { throw new Error(stale) }
+        arm(choice, result, index + 1, ticket)
+      } else if (!next || next.state !== 'success' || next.id !== booking.id || result.ticket ||
+        next.completed?.length !== index + 1 || next.completed[index].at !== booking.at) {
+        throw new Error(stale)
+      }
     }
+
+    setArmed(booking.id)
 
     const timer = setTimeout(() => {
       if (invalid) {return}
       stop.current = undefined
+      setArmed(undefined)
 
       if (guest.getURL() !== url || globalThis.document.hidden || Date.now() >= booking.due * 1000 + 60000) {
         abandon(booking.id)
@@ -163,6 +179,7 @@ export function SearchSchedule({ guest, origin, rule, revision, word, busy, timi
     stop.current = reason => {
       invalid = true
       clearTimeout(timer)
+      setArmed(undefined)
       stop.current = undefined
 
       if (reason !== 'withdraw') {abandon(booking.id)}
@@ -179,32 +196,49 @@ export function SearchSchedule({ guest, origin, rule, revision, word, busy, timi
       let invalid = false
 
       stop.current = () => { invalid = true }
-      const fields = { revision, review: choice.review, keyword: choice.keyword }
-
-      const result = choice.times.length > 1
-        ? await api(choice.keep ? 'schedule_reading' : 'schedule_series', { ...fields, times: choice.times })
-        : await api('schedule_create', { ...fields, at: choice.times[0] })
+      const reference = timing.supports_abandon ? { request_id: crypto.randomUUID().replaceAll('-', '') } : undefined
+      const fields = { revision, review: choice.review, keyword: choice.keyword, ...reference }
+      let result: Reply | undefined
 
       try {
+        result = choice.times.length > 1
+          ? await api(choice.keep ? 'schedule_reading' : 'schedule_series', { ...fields, times: choice.times })
+          : await api('schedule_create', { ...fields, at: choice.times[0] })
         page.assertCurrent()
 
-        if (invalid || !result.timing || guest.getURL() !== url) { throw new Error(stale) }
+        if (invalid || !result.timing || guest.getURL() !== url || (reference && result.request_id !== reference.request_id)) {
+          throw new Error(stale)
+        }
+
+        arm(choice, result, 0)
       } catch (error) {
-        if (result.timing?.booking) {abandon(result.timing.booking.id)}
+        stop.current = undefined
+        setUnconfirmed(true)
+
+        if (reference) {
+          // The lost reply might belong to another booking. Only withdraw our own creation.
+          void api('schedule_abandon', { revision, review: choice.review, ...reference }).catch(() => { /* no local timer */ })
+        } else if (result?.timing?.booking?.state === 'waiting') {abandon(result.timing.booking.id)}
+
         throw error
       }
 
-      arm(choice, result, 0)
       setEditing(false)
       setKeep(false)
       update(result.timing)
     })
   }
 
+  if (unconfirmed) {
+    return <p role="status">预约未确认，本窗口不会执行。请收起后重新打开「学习搜索」核对记录。</p>
+  }
+
   if (item?.state === 'waiting') {
     return <div className="space-y-1">
       <SeriesProgress item={item} />
-      <p role="status">已预约 {[item.at, ...(item.remaining ?? [])].join('、')}（{timing.zone}）。请保持原窗口和页面在前台。离开后不会补跑。</p>
+      <p role="status">已预约 {[item.at, ...(item.remaining ?? [])].join('、')}（{timing.zone}）。
+        {armed === item.id ? '请保持原窗口和页面在前台。离开后不会补跑。' :
+          busy ? '正在核对预约。' : '本窗口没有执行凭据，不会补跑。请核对原窗口，或取消剩余预约。'}</p>
       <Button disabled={busy} onClick={() => withdraw(item.id)} size="sm" variant="outline">
         {item.completed?.length ? '取消剩余预约' : '取消预约'}
       </Button>

@@ -366,6 +366,26 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
       }
     })
 
+    async function finish(reader: LessonPage, permit: Lesson, fields: Record<string, unknown>) {
+      const unresolved = '预约结果未确认，请重新打开学习搜索核对记录'
+
+      const { ticket, ...result } = await api('finish', fields).catch(error => {
+        if (!planned) { throw error }
+        throw new Error(unresolved)
+      })
+
+      reader.assertCurrent()
+
+      if (planned && (result.session !== permit.session || result.revision !== revision ||
+        !result.rule || !sameEntry(result.rule, saved) || result.rule.layout !== saved.layout)) {
+        throw new Error(unresolved)
+      }
+
+      planned?.accept?.({ ...result, ticket })
+
+      return result
+    }
+
     async function dispatch(reader: LessonPage, work: Work) {
       const permit = await api(planned?.accept ? 'schedule_next' : planned ? 'schedule_begin' : 'begin', {
         revision, mode, keyword, guard_version: 1, ...(planned && { ticket: planned.ticket })
@@ -420,10 +440,12 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 
         if (!observation) { return }
         reader.assertCurrent()
-        const { ticket, ...result } = await api('finish', { revision, attempt, ids: observation.ids, ...(snapshot && { links: snapshot.links }) })
+
+        const result = await finish(reader, permit, {
+          revision, attempt, ids: observation.ids, ...(snapshot && { links: snapshot.links })
+        })
+
         work.cancel = undefined
-        reader.assertCurrent()
-        planned?.accept?.({ ...result, ticket })
 
         if (mode === 'search' && observation.ids.length) {
           const options = choicesFromSearch(result, observation.ids, snapshot)
