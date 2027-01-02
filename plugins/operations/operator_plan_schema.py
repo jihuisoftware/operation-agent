@@ -4,6 +4,14 @@ CREATE TABLE IF NOT EXISTS operator_tasks(id TEXT PRIMARY KEY,epoch INTEGER NOT 
  reason TEXT NOT NULL,instruction TEXT NOT NULL DEFAULT '',revision INTEGER NOT NULL DEFAULT 1,
  updated TEXT NOT NULL,UNIQUE(epoch,day,stage,slot));
 CREATE TABLE IF NOT EXISTS operator_targets(task_id TEXT PRIMARY KEY REFERENCES operator_tasks(id),data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS inbox_draft_attempts(
+ run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
+ reservation TEXT NOT NULL, site TEXT NOT NULL,
+ outcome TEXT NOT NULL CHECK(outcome IN ('pending','suggested','question')),
+ UNIQUE(run_id,reservation));
+-- Standalone reads without a run share only the currently held account lease.
+CREATE TRIGGER IF NOT EXISTS reset_inbox_draft_attempts AFTER INSERT ON leases WHEN NEW.id='account'
+BEGIN DELETE FROM inbox_draft_attempts WHERE run_id IS NULL; END;
 CREATE INDEX IF NOT EXISTS operator_evidence_runs ON events(json_extract(data,'$.run_id'), id)
  WHERE kind IN ('operator_evidence','content_reused');
 CREATE INDEX IF NOT EXISTS operator_manuscript_runs ON objects(json_extract(data,'$.run_id'))

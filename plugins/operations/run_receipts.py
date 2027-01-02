@@ -6,7 +6,7 @@ import json
 from .manual import LABELS
 from .run_groups import family, group_for
 from .run_outputs import Outputs
-from . import agent_receipts
+from . import agent_receipts, inbox_attempts
 from .run_scope import CALL_FILTER, model_role
 from .task_consumption import Stage, attempt_details, budget_receipts, usage_fields
 
@@ -165,5 +165,9 @@ def read(store, identity):
         receipts = budget_receipts(store, db, signals.owners)
         records = agent_receipts.records(db, identity)
         output = Outputs(db, anchor["stage"], [anchor]).view()
+        drafting = inbox_attempts.summary(db, anchor)
     signals.project(ledger, receipts, attempt_details(store, receipts))
-    return ledger.result(store, anchor, group, records, output)
+    snapshot = ledger.result(store, anchor, group, records, output)
+    if drafting:
+        snapshot["run"]["inbox_drafts"] = drafting
+    return snapshot

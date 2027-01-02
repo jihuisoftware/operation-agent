@@ -209,6 +209,7 @@ def test_rotation_does_not_borrow_another_topics_history(four, monkeypatch):
 
 
 def test_real_text_turns_are_bounded_private_and_use_the_existing_usage_ledger(four, monkeypatch):
+    from plugins.operations import run_receipts
     from tests.plugins.operations_support import record_agent_requests
 
     store, platforms = four
@@ -231,6 +232,10 @@ def test_real_text_turns_are_bounded_private_and_use_the_existing_usage_ledger(f
         details, attention = scheduled_inboxes.receive(store, policy, day, version, ["reply"])
         assert attention and "需补充事实 3 条" in details[-1] and "留待人工处理 2 条" in details[-1]
         store.finish_run(run, "needs_attention", details[-1])
+        receipt = run_receipts.read(store, run)["run"]
+        assert receipt["inbox_drafts"] == dict(limit=3, reserved=3, sites=3, suggested=0, question=3,
+                                                pending=0, incomplete=0)
+        assert receipt["usage"]["requests"] == 3
         assert [json.loads(turn[-1]["content"]) for turn in calls] == [
             {"comment": f"请问第{i}家店几点开门", "fact": ""} for i in range(3)]
         assert order(store)[0] == platforms[3]

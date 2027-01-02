@@ -1,8 +1,9 @@
 """Draft only newly imported public comments under explicit topic and site consent."""
 
 from collections import Counter
+import json
 
-from . import messages, scheduled_inboxes, site_reply, site_reply_agent
+from . import inbox_attempts, messages, scheduled_inboxes, site_reply, site_reply_agent
 from .business_run import active
 from .conversation_owner import require_agent
 from .model_errors import ModelServiceUnavailable
@@ -12,8 +13,6 @@ from .web_automation import digest
 from .web_control import scope_account
 from .workspace_execution import check_running
 
-MAX_DRAFTS = 3
-
 
 def identity(store, db, row, policy, request):
     site = row["kind"].partition(":")[0]
@@ -21,6 +20,8 @@ def identity(store, db, row, policy, request):
         raise messages.Conflict(site_reply.STALE)
     if request is not None:
         scheduled_inboxes.verify(store, db, request)
+        if not store.lease_token or json.loads(row["item"]).get("run_id") != store.current_run_id:
+            raise messages.Conflict(inbox_attempts.STALE)
         if (request["platform"] != site or site not in policy["inbox_drafts"]
                 or "reply" not in request["notification_sources"] or row["status"] != "manual"):
             raise messages.Conflict(site_reply.STALE)
@@ -65,7 +66,7 @@ def prepare(store, day, version, batches):
         raise messages.Conflict(site_reply.STALE)
     counts = Counter()
     total = sum(len(batch) for batch in batches)
-    for ident, request in select(store, policy, batches, MAX_DRAFTS):
+    for ident, request in select(store, policy, batches, inbox_attempts.LIMIT):
         store.renew()
         check_running(store, web=True)
         try:

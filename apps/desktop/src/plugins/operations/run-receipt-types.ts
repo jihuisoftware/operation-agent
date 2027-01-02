@@ -31,13 +31,30 @@ export interface RunOutput {
   scores: { text?: string; visual?: string }
 }
 
+export interface DraftAttempts {
+  limit: number
+  reserved: number
+  sites: number
+  suggested: number
+  question: number
+  pending: number
+  incomplete: number
+}
+
 export interface Snapshot {
   comparison?: Family | null
   scope: OperationScope
   day: string
   version: number
   group: 'manual' | 'scheduled' | 'single'
-  run: Step & { id: string; state: string; turns?: AgentTurn[]; missing_turns?: number; output?: RunOutput | null }
+  run: Step & {
+    id: string
+    state: string
+    turns?: AgentTurn[]
+    missing_turns?: number
+    output?: RunOutput | null
+    inbox_drafts?: DraftAttempts
+  }
   stages: Step[]
   total: Totals | null
 }

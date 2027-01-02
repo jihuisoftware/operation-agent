@@ -7,7 +7,7 @@ import { modelRoleLabel, UsageFacts } from './overview-activity'
 import { RunState, runStates } from './overview-ui'
 import { RunComparison } from './run-comparison'
 import { RunOutputs } from './run-outputs'
-import type { Snapshot, Step, Totals } from './run-receipt-types'
+import type { DraftAttempts, Snapshot, Step, Totals } from './run-receipt-types'
 import type { StageRun } from './types'
 import { type OperationScope, scopePath } from './workspace-state'
 
@@ -114,6 +114,24 @@ function Related({ data }: { data: Snapshot }) {
   )
 }
 
+function InboxDrafts({ attempts }: { attempts?: DraftAttempts }) {
+  if (!attempts) {return null}
+
+  return (
+    <section aria-label="自动拟稿回执" className="space-y-1 border-t py-2 tabular-nums">
+      <h5 className="font-medium text-foreground">
+        自动拟稿 · 占用 {attempts.reserved}/{attempts.limit} 个名额 · 涉及 {attempts.sites} 个站点
+      </h5>
+      <p>已存草稿 {attempts.suggested} 条 · 待补充事实 {attempts.question} 条</p>
+      {attempts.pending > 0 && <p>等待拟稿结果 {attempts.pending} 条，可刷新执行回执核对。</p>}
+      {attempts.incomplete > 0 && <p className="font-medium text-foreground">
+        未保存结果 {attempts.incomplete} 条，请在消息处理中核对原评论。不会自动补拟。
+      </p>}
+      <p>拟稿不发送回复。名额按尝试计数，实际调用和费用以模型回执为准。</p>
+    </section>
+  )
+}
+
 function Receipt({ data, run, ctx }: { data: Snapshot; run: StageRun; ctx: PluginContext }) {
   return (
     <div className="space-y-3 rounded-lg border bg-muted/20 p-3 text-xs leading-relaxed text-muted-foreground">
@@ -126,6 +144,7 @@ function Receipt({ data, run, ctx }: { data: Snapshot; run: StageRun; ctx: Plugi
         </div>
         {data.run.state !== run.state && <p>任务状态已变化，请刷新核对。</p>}
         <Breakdown step={data.run} />
+        <InboxDrafts attempts={data.run.inbox_drafts} />
         <RunOutputs output={data.run.output} stage={data.run.stage} />
         <AgentTurns missing={data.run.missing_turns} turns={data.run.turns} />
       </section>

@@ -63,6 +63,9 @@ def execute(store, review, day, run, fact):
         db.execute("BEGIN IMMEDIATE")
         site_reply.active_request(store, db, review, run)
         site_reply.save(store, db, review, state, text=text, run_id=run)
+        if review.request is not None:
+            from .inbox_attempts import finish
+            finish(db, review, run, state)
     return state
 
 

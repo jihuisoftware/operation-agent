@@ -111,6 +111,14 @@ def public_comment(text):
     return isinstance(text, str) and 1 <= len(text.strip()) <= 2000 and not sensitive(text, keyword=True)
 
 
+def _in_flight(db, draft):
+    # The scheduler can retain its lease after the individual stage ends.
+    run = draft.get("run_id")
+    return db.execute("""SELECT 1 FROM leases WHERE id='account' AND token=? AND expires>?
+                         AND (? IS NULL OR EXISTS (SELECT 1 FROM runs WHERE id=? AND state='running'))""",
+                      (draft["lease"], time.time(), run, run)).fetchone() is not None
+
+
 def review_for(store, db, row, *, request=None):
     site, _, kind = row["kind"].partition(":")
     if (
@@ -146,12 +154,7 @@ def review_for(store, db, row, *, request=None):
         raise messages.Conflict("原评论和待核对草稿不一致，请先在网站核对，勿重新提交")
     # Taking the comment revokes the outstanding generation. The operator
     # may start writing immediately, even while the provider is returning.
-    if state == "pending" and (
-        row["status"] == "working"
-        or not db.execute(
-            "SELECT 1 FROM leases WHERE id='account' AND token=? AND expires>?", (draft["lease"], time.time())
-        ).fetchone()
-    ):
+    if state == "pending" and (row["status"] == "working" or not _in_flight(db, draft)):
         state = "available"
     message = messages.present(row)["revision"]
     scope = digest([str(store.workspace.root), owner, message, version, identity])
@@ -222,6 +225,8 @@ def save(store, db, review, state, **fields):
 
 
 def active_request(store, db, review, run):
+    if run != store.current_run_id:
+        raise messages.Conflict(STALE)
     current = _load(store, db, review.ident, review.request)
     if current.scope != review.scope or current.state != "pending" or current.draft["run_id"] != run:
         raise messages.Conflict(STALE)
@@ -285,11 +290,16 @@ def handle(store, ident, body):
 
 def reserve(store, db, review, run):
     from .execution_pause import guard
+    from .model_budget_ledger import running_stage
 
     guard(store, web=True, db=db)
+    if run != store.current_run_id or (run is not None and not running_stage(store, db)):
+        raise messages.Conflict(STALE)
     if _load(store, db, review.ident, review.request).token != review.token:
         raise messages.Conflict(STALE)
     save(store, db, review, "pending", lease=store.lease_token, run_id=run)
     if review.request is not None:
+        from .inbox_attempts import reserve as reserve_slot
         from .inbox_rotation import advance
+        reserve_slot(db, review, run)
         advance(store, db, review)
