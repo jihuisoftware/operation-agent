@@ -40,7 +40,7 @@ def scope_for(store, db, body, task):
 
 def change(state, body, *, verified=None):
     from .policy import now_iso
-    from .web_lesson_versions import replacement
+    from .web_lesson_versions import replacement, suspend, visits
 
     action, rule, sample = body["action"], body["rule"], body["sample"]
     if action == "adopt":
@@ -56,15 +56,22 @@ def change(state, body, *, verified=None):
     if action != "verify" or state.get("blocked"):
         raise ValueError(STALE)
     if state["rule"] != rule:
-        return {**state, "blocked": True}
+        return suspend(state, sample, observed=rule)
     if sample in state["samples"] or state["passes"] >= 2:
         raise ValueError("请重新打开页面验证，同一页面不能重复计数")
-    result = {**state, "passes": state["passes"] + 1, "samples": [*state["samples"], sample]}
+    result = {**state, "passes": state["passes"] + 1, "samples": visits(state, sample)}
     if verified:
         verified(result, body)
     if result["passes"] == 2:
         result["verified_at"] = now_iso()
     return result
+
+
+def public_state(state):
+    from .web_lesson_versions import suspension
+
+    view = {k: state[k] for k in ("version", "rule", "passes", "blocked", "previous") if k in state}
+    return {**view, **suspension(state)} if view else None
 
 
 def matches(state, rule):

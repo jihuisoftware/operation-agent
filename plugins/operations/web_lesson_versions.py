@@ -12,6 +12,44 @@ DRAFT = {
 LIST = {"route": ("path_digest",), "list": ("list",), "marker": ("marker",), "text": ("body",)}
 
 
+def _fields(rule):
+    return DRAFT if "title" in rule else LIST
+
+
+def changes(current, other):
+    return [name for name, keys in _fields(current).items() if any(current.get(k) != other.get(k) for k in keys)]
+
+
+def visits(state, document):
+    # Keep recent document digests in the original field so an older verifier
+    # also rejects them. Only passes, never the length of this list, proves a visit.
+    recent = [item for item in state.get("samples", []) if item != document]
+    if document:
+        recent.append(document)
+    return recent[-3 * (LIMIT + 1):]
+
+
+def suspend(state, document, *, observed=None):
+    changed = changes(state["rule"], observed) if observed else []
+    reason = "layout" if observed else "manual"
+    return dict(state, blocked=True, samples=visits(state, document),
+                suspension={"reason": reason, "changes": changed})
+
+
+def suspension(state):
+    # Old freezes may have come from a different client or a channel migration.
+    # Do not infer their cause or return any observed field values.
+    if not state.get("blocked") or not state.get("suspension"):
+        return {}
+    info = state["suspension"]
+    if info.get("reason") == "manual":
+        return {"suspension": {"reason": "manual", "changes": []}}
+    changes = [key for key in _fields(state["rule"]) if key in info.get("changes", [])]
+    if info.get("reason") == "layout" and changes:
+        return {"suspension": {"reason": "layout", "changes": changes}}
+    return {}
+
+
 def _saved(state):
     if "verified_history" in state:
         return state["verified_history"]
@@ -30,7 +68,7 @@ def replacement(state, rule, sample):
             last["verified_at"] = state["verified_at"]
         history = [last, *(entry for entry in history if entry["rule"] != last["rule"])][:LIMIT]
 
-    result = dict(rule=rule, passes=0, version=state.get("version", 0) + 1, samples=[sample])
+    result = dict(rule=rule, passes=0, version=state.get("version", 0) + 1, samples=visits(state, sample))
     if history:
         # Keep the selected layout in the archive until the new candidate is
         # verified, so abandoning a repair does not destroy its last good copy.
@@ -60,16 +98,15 @@ def _valid(rule, channel):
 
 def choices(state, channel):
     current = state["rule"]
-    fields = DRAFT if channel == "draft" else LIST
     for entry in _saved(state):
         rule = entry["rule"]
         version = entry["version"]
         if (type(version) is not int or not 0 <= version < state["version"] or rule == current
                 or not _valid(rule, channel)):
             continue
-        changes = [name for name, keys in fields.items() if any(rule.get(k) != current.get(k) for k in keys)]
-        if changes:
-            yield entry, changes
+        changed = changes(current, rule)
+        if changed:
+            yield entry, changed
 
 
 def restore(state, channel, version, document):

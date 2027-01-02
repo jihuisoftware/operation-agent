@@ -4,7 +4,7 @@ import { useState } from 'react'
 import type { Api, Guest } from '../types'
 
 import { operator } from './lesson-account'
-import { type LayoutVersion, LessonVersions, validVersions, versionLabel } from './lesson-versions'
+import { type LayoutVersion, LessonSuspension, LessonVersions, type Suspension, validVersions, versionLabel } from './lesson-versions'
 import { type Channel, channelName } from './notification-regions'
 
 const groups = {
@@ -51,6 +51,7 @@ interface Entry {
   channel: Channel | 'legacy' | 'draft'
   version: number
   blocked: boolean
+  suspension?: Suspension
   previous: boolean
   passes: number
   pause?: string
@@ -248,6 +249,7 @@ export function LessonLibrary({ library, run, origin }: Props) {
                 版本 {row.version} · {row.blocked ? '已停用' : '已验证 ' + row.passes + '/2 次'}
                 {row.previous && ' · 有历史版本'}
               </p>
+              <LessonSuspension draft={library.group === 'draft'} state={row} />
             </div>
             <div className="flex gap-1">
               {row.pause && (

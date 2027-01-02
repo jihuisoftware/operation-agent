@@ -1,6 +1,7 @@
 import { Button } from '@hermes/plugin-sdk'
 
 import type { LibrarySession as Session } from './lesson-library'
+import type { Suspension } from './lesson-versions'
 import { type CommentRows, inspectLists, type ListRule, type ListSample, markList } from './notification-list'
 import { channelName } from './notification-regions'
 import { lessonDeadline } from './use-lesson-window'
@@ -11,7 +12,8 @@ export interface Review {
 }
 
 export interface Receipt extends Review {
-  state: null | { version: number; passes: number; rule: ListRule; blocked?: boolean; previous?: ListRule }
+  pending_changes?: Suspension['changes']
+  state: null | { version: number; passes: number; rule: ListRule; blocked?: boolean; previous?: ListRule; suspension?: Suspension }
   legacy?: boolean
   seen: boolean
   matches: boolean

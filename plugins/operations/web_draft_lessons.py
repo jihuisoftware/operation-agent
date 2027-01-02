@@ -170,8 +170,7 @@ def handle(store, body):
         elif body["action"] != "inspect":
             state = web_lessons.change(state, body, verified=_verified)
             _save(db, key, state)
-        view = {k: state[k] for k in ("version", "rule", "passes", "blocked", "previous") if k in state}
-        result = {"state": view or None, "review": _review(body, stamp, state, now), "issued": now,
+        result = {"state": web_lessons.public_state(state), "review": _review(body, stamp, state, now), "issued": now,
                   "can_compare": web_lessons.matches(state, body["rule"]), "seen": body["sample"] in state.get("samples", [])}
         if body["action"] == "compare":
             trained = web_draft_transfer.training_options(store, db, body, policy, target)

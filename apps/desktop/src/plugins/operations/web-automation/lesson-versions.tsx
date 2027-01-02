@@ -18,13 +18,55 @@ export interface LayoutVersion {
   restore: string
 }
 
-export function validVersions(versions: LayoutVersion[], current: number, draft: boolean) {
+export interface Suspension {
+  reason: 'manual' | 'layout'
+  changes: LayoutVersion['changes']
+}
+
+function validChanges(changes: LayoutVersion['changes'], draft: boolean) {
   const allowed = draft ? ['route', 'title', 'body', 'labels', 'order'] : ['route', 'list', 'marker', 'text']
 
+  return Array.isArray(changes) && changes.length > 0 && changes.every(tag => allowed.includes(tag))
+}
+
+interface SuspensionProps {
+  state?: { blocked?: boolean; suspension?: Suspension } | null
+  draft?: boolean
+}
+
+function changedFields(changes: LayoutVersion['changes'], draft: boolean) {
+  const route = draft ? '页面路径或新建用途' : '页面路径或栏目识别方式'
+
+  return changes.map(tag => tag === 'route' ? route : fields[tag]).join('、')
+}
+
+export function PendingListChanges({ changes }: { changes?: LayoutVersion['changes'] }) {
+  if (!changes || !validChanges(changes, false)) {return null}
+
+  return <p className="text-sm" role="status">本页变化 · {changedFields(changes, false)}。请先核对栏目。确认后原规则将冻结，不能继续接收评论。</p>
+}
+
+export function LessonSuspension({ state, draft = false }: SuspensionProps) {
+  if (!state?.blocked) {return null}
+
+  const info = state.suspension
+  const page = draft ? '空白新建页' : '对应的评论栏目'
+  let cause = '未记录停用原因。'
+
+  if (info?.reason === 'manual') {
+    cause = '已手动停用这条规则。'
+  } else if (info?.reason === 'layout' && validChanges(info.changes, draft)) {
+    cause = '上次确认的变化 · ' + changedFields(info.changes, draft) + '。'
+  }
+
+  return <p className="text-xs leading-5 text-muted-foreground">{cause}请在{page}重新示范，再分别打开两个新页面验证。</p>
+}
+
+export function validVersions(versions: LayoutVersion[], current: number, draft: boolean) {
   return Array.isArray(versions) && versions.length <= 3 && versions.every((item, i) =>
     Number.isSafeInteger(item?.version) && item.version >= 0 && item.version < (i ? versions[i - 1].version : current) &&
     (item.verified_at === null || (typeof item.verified_at === 'string' && Number.isFinite(Date.parse(item.verified_at)))) &&
-    Array.isArray(item.changes) && item.changes.length > 0 && item.changes.every(tag => allowed.includes(tag)) &&
+    validChanges(item.changes, draft) &&
     typeof item.restore === 'string' && /^[0-9a-f]{64}$/.test(item.restore))
 }
 

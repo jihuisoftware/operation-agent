@@ -119,10 +119,14 @@ def _receive(store, db, site, name, account, policy, body):
 
 
 def _view(body, stamp, state, legacy, now):
-    view = {k: state[k] for k in ("version", "rule", "passes", "blocked", "previous") if k in state}
-    return {"state": view or None, "seen": body["sample"] in state.get("samples", []),
+    from .web_lesson_versions import changes
+
+    result = {"state": web_lessons.public_state(state), "seen": body["sample"] in state.get("samples", []),
             "matches": state.get("rule") == body["rule"], "issued": now, "legacy": bool(legacy),
             "review": _review(body, stamp, state, now)}
+    if state.get("rule") and not result["matches"] and not state.get("blocked"):
+        result["pending_changes"] = changes(state["rule"], body["rule"])
+    return result
 
 
 def _inspect(db, key, body, stamp, now):

@@ -23,6 +23,7 @@ import { comparePublicPage, inspectPublicPage, type PublicAction, type PublicCho
 import { purposes } from './draft-route'
 import { type DraftField, fillDraft, locateDraftField, type Preview, previewDraft, type TransferContext, uncertain } from './draft-transfer'
 import { type Edit, LessonLibrary, managementNotice } from './lesson-library'
+import { LessonSuspension, type Suspension } from './lesson-versions'
 import { current } from './surface'
 import { expired, lessonDeadline, useLessonExpiry, useLessonWindow } from './use-lesson-window'
 
@@ -42,6 +43,7 @@ interface Lesson {
   version: number
   passes: number
   blocked?: boolean
+  suspension?: Suspension
   rule: DraftRule
   previous?: DraftRule
 }
@@ -137,7 +139,7 @@ function decision({ sample, receipt: { state, seen } }: Page): Decision {
   }
 
   if (seen) {
-    return { note: '请重新打开空白编辑页，再识别并验证。同一页面只计一次。' }
+    return { note: '这个页面已记录，不能重复计数。请重新打开空白编辑页，再识别并验证。' }
   }
 
   return { action: 'verify', label: '验证当前空白页' }
@@ -175,6 +177,7 @@ function DraftReview({ page, busy, run }: ReviewProps) {
           {state.blocked ? '已冻结' : '已验证 ' + state.passes + '/2 次'}
         </p>
       )}
+      <LessonSuspension draft state={state} />
       {page.storesLimits && action === 'verify' && !note && (
         <p className="text-xs text-muted-foreground">
           本页标题{fieldLimit(page.sample.limits.title)} · 正文{fieldLimit(page.sample.limits.body)}。两次一致的长度限制将用于本站试写。

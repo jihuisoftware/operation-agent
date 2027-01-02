@@ -63,7 +63,7 @@ class LessonLibrary:
             raise ValueError(self.stale)
         if body["review"] != self._proof(body, stamp, channel, state, action, issued):
             raise ValueError(self.stale)
-        return {**state, "blocked": True} if action == self.pause else {}
+        return versions.suspend(state, body.get("document")) if action == self.pause else {}
 
     def _versions(self, body, stamp, channel, state, now):
         result = []
@@ -81,6 +81,7 @@ class LessonLibrary:
                 "version": state["version"],
                 "passes": state["passes"],
                 "blocked": bool(state.get("blocked")),
+                **versions.suspension(state),
                 "previous": bool(state.get("previous")),
                 "erase": self._proof(body, stamp, channel, state, self.erase, now),
             }

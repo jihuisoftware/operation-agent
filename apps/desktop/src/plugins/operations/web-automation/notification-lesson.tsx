@@ -11,6 +11,7 @@ import {
 import { useRef, useState } from 'react'
 
 import { type Edit, LessonLibrary, type Library, manage, managementNotice } from './lesson-library'
+import { LessonSuspension, PendingListChanges } from './lesson-versions'
 import { readList } from './notification-list'
 import { channelName } from './notification-regions'
 import {
@@ -47,7 +48,7 @@ function decision({ state, seen, matches }: Receipt): { label: string; action?: 
   }
 
   if (seen) {
-    return { label: '请重新打开同一列表，分别识别并验证两次。每次打开只计一次。' }
+    return { label: '这个页面已记录，不能重复计数。请重新打开同一列表，分别识别并验证。' }
   }
 
   return { action: 'verify', label: '验证本页列表' }
@@ -81,6 +82,8 @@ function ListProgress({
           {state.blocked ? '已冻结' : '已验证 ' + state.passes + '/2 次'}
         </p>
       )}
+      <LessonSuspension state={state} />
+      <PendingListChanges changes={receipt.pending_changes} />
       {receipt.legacy && <p>旧规则没有区分栏目。确认新示范将停用旧规则，各栏目需分别重新验证。</p>}
       {!action && <p role="status">{label}</p>}
       {action === 'preview' && <p>请先在「接收平台通知」中勾选本站，并开启接收评论。预览只在本机显示。</p>}
