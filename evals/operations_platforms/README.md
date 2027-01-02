@@ -73,6 +73,12 @@ HERMES_PYTHON="$__HERMES_TEST_PYTHON" node evals/operations_platforms/search-sch
 
 ## 搜索结果与公开正文
 
+### 搜索候选和预约改版报告
+
+在测试环境运行 `scripts/run_tests.sh tests/plugins/test_operations_search_drift_window.py`，再执行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/search_drift_window_rollback.py`。需有本地基线 `e3a87f1aa0`。四个进程交替加载旧插件和当前插件，共用临时业务。模拟预约时钟，验证原窗口租约仍有效时，超过预约执行期限的报告不能冻结搜索和正文。回退后原票不能再用。另行确认的第二组预约在时限内报告改版时，应冻结规则并清除剩余许可。
+
+上方 `search.mjs` 的十三组合成页面会保持地址、布局和结果条数不变，仅替换一条公开链接。确认应失败且不写入规则，不产生新访问。还原页面后重新核对。桌面交互另见[确认回归](../../apps/desktop/src/plugins/operations/search-confirmation.test.tsx)。
+
 ### 正文示范确认前复核
 
 在项目测试环境运行 `scripts/run_tests.sh tests/plugins/test_operations_article_recheck.py`，再执行 `"$__HERMES_TEST_PYTHON" -B evals/operations_platforms/article_layout_rollback.py`。保留本地基线 `2e4f7f4cb2`。八个进程交替加载原版和当前插件，共用临时业务。基线先验证一套正文规则，再由新版尝试替换。旧插件不得采纳第一份候选、完成新版复核或使用复核后的短时凭据。回到新版确认时，新规则仍须再试两篇，原版保留在历史中。复核和确认沿用真实五秒期限，超时不能算通过。

@@ -396,6 +396,10 @@ SQLite连接的ATTACH与初始化均纳入finally关闭范围。账号额度、�
 
 ## 网页搜索技能的许可
 
+首次示范、探索候选及改版修复共用[确认前复核](../../apps/desktop/src/plugins/operations/search-lesson-reader.ts)。桌面将地址和有序结果的摘要临时绑定到当前窗口的候选对象。分类选择只绑定所在地址，选择前不读取分类内的文章链接。页面切换、同址重载、窗口或会话变化都会使原候选失效。确认时重查当前结果，候选回执和保存请求不附带示范词、结果编号或校验摘要。
+
+预约的改版报告 `drift` 与 `gate`、`finish` 一样经过 [search_schedule.recheck](search_schedule.py)。授权时段结束或计划变化后，迟到报告不能冻结原搜索规则。桌面只在收到与本次许可的会话、规则、修订号和原因匹配的回执后显示已冻结，响应异常时重新读取状态。
+
 [搜索规则](search_lesson_versions.py)将整页、带无障碍名称的结果区和依靠可见标题定位的分区分别保存。后两类使用 `region-` 和 `heading-` 前缀，均只接受列表与文章卡片。[标题识别](../../apps/desktop/src/plugins/operations/search-result-region.ts)仅匹配固定词和可选的括号数字，不保存标题、数量、选择器或页面编号。空结果也必须落在原范围内。恢复旧版规则需重新试跑，不能恢复原许可。
 
 [栏目入口](../../apps/desktop/src/plugins/operations/search-form.ts)与后台按相同顺序匹配可选语言、站内栏目及内容类型。栏目和内容类型可各占一段，至少有一段时，搜索结尾只接受 `search`、`search/`、`find`、`search/results`。不接受任意前缀、点段、百分号转义或表单提供的额外参数。相对路径仅按当前目录拼接。未写地址的表单只对应当前路径。

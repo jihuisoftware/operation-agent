@@ -105,7 +105,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
   const [lesson, setLesson] = useState<Lesson>()
   const reading = useReadingList(lesson)
   const { recent, setRecent, page: resultPage } = useSearchResults(guest)
-  const { sample, setSample, offer, discard, inspect, request, needsRecheck } = useSearchSample(guest, !!lesson?.blocked)
+  const { sample, setSample, offer, discard, inspect, request } = useSearchSample(guest)
   const [word, setWord] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -215,7 +215,7 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 
   function change(action: Change, version?: number) {
     void task(async reader => {
-      if (needsRecheck && sample && (action === 'save' || action === 'replace')) {
+      if (sample && (action === 'save' || action === 'replace')) {
         await recheck(reader)
         await inspect(reader, sample.rule.layout)
       }
@@ -242,6 +242,10 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     reader.assertCurrent()
 
     if (latest.revision !== lesson?.revision || latest.session !== lesson?.session) {
+      discard()
+      setLesson(undefined)
+      setRecent(undefined)
+      setWord('')
       throw new Error('规则或学习窗口已变化，请重新打开学习搜索')
     }
   }
@@ -323,8 +327,13 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 
   function demonstrate() {
     void task(async reader => {
-      await recheck(reader)
-      const result = await demonstrateSearch(reader)
+      const result = await releaseBeforeChoice(guest, async check => {
+        await recheck(reader)
+        check()
+
+        return demonstrateSearch(reader)
+      })
+
       reader.assertCurrent()
       setSample(result)
     })
@@ -334,7 +343,6 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
     const keyword = planned?.keyword ?? word.trim()
 
     if (!lesson?.rule || lesson.blocked || !validKeyword(keyword)) { return }
-    const current = lesson
     const { revision, passes, rule: saved } = lesson
     const mode = passes === 2 ? 'search' : 'trial'
     setRecent(undefined)
@@ -390,12 +398,24 @@ function Panel({ ctx, owner, page, guest, worker, scope, epoch, topic }: Session
 
           if (!(error instanceof SearchDrift)) { throw error }
           reader.assertCurrent()
-          setLesson({ ...current, blocked: error.reason })
           setWord('')
-          const stopped = await api('drift', { revision, attempt, reason: error.reason })
-          work.cancel = undefined
-          reader.assertCurrent()
-          setLesson(stopped)
+
+          try {
+            const stopped = await api('drift', { revision, attempt, reason: error.reason })
+            reader.assertCurrent()
+
+            if (stopped.session !== permit.session || stopped.revision !== revision + 1 ||
+              stopped.blocked !== error.reason || !stopped.rule || !sameEntry(stopped.rule, saved) ||
+              stopped.rule.layout !== saved.layout) {
+              throw new Error('改版处理结果未确认，请重新打开学习搜索核对当前规则')
+            }
+
+            work.cancel = undefined
+            setLesson(stopped)
+          } catch (reason) {
+            if (!work.controller.signal.aborted) {setLesson(undefined)}
+            throw reason
+          }
         })
 
         if (!observation) { return }
@@ -542,7 +562,7 @@ function LessonSteps({ busy, lesson, sample, change, discard, demonstrate, disco
     </>}
     <RulePreview lesson={lesson} sample={sample} />
     {sample && <>
-      <p>本次发现 {sample.count} 条。确认后将步骤保存在当前主题，不授予自动执行权限。</p>
+      <p>本次发现 {sample.count} 条。确认时会重新核对当前页的搜索条件、布局和结果顺序。保存只适用于当前主题，不授予自动执行权限。</p>
       {lesson.rule
         ? <>
           <Button disabled={busy} onClick={() => change('replace')} size="sm">保存为新版本并重新验证</Button>

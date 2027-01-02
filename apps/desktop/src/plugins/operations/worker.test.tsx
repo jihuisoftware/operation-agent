@@ -1279,7 +1279,7 @@ it.each([
 
   vi.mocked(guest.executeJavaScript).mockResolvedValueOnce(observation())
 
-  if (hint) {
+  if (!grouped) {
     vi.mocked(guest.executeJavaScript).mockResolvedValueOnce(mode === 'changed-form' ? { missingEntry: true } : observation())
   }
 
@@ -1337,7 +1337,7 @@ it.each([
   fireEvent.click(panel.getByRole('button', { name: '停用并删除规则' }))
   fireEvent.click(await screen.findByRole('button', { name: '删除全部版本' }))
   await panel.findByText(/规则已删除/)
-  expect(actions).toEqual([...Array(grouped ? 5 : hint ? 3 : 2).fill('status'), 'save', ...Array(3).fill(['begin', 'gate', 'gate', 'finish']).flat(), 'disable'])
+  expect(actions).toEqual([...Array(grouped ? 5 : 3).fill('status'), 'save', ...Array(3).fill(['begin', 'gate', 'gate', 'finish']).flat(), 'disable'])
   expect(guest.isConnected).toBe(true)
   expect(executeBrowser).not.toHaveBeenCalled()
 })
@@ -1643,7 +1643,7 @@ it.each(['confirm', 'reload', 'pause', 'category', 'cancel-lost', 'cancel-reload
   guest.loadURL = vi.fn(async next => { url = next })
   guest.executeJavaScript = vi.fn().mockResolvedValueOnce(entries).mockResolvedValueOnce(entries).mockResolvedValueOnce(entries)
     .mockResolvedValueOnce(grouped ? { choices: ['notes-article', 'posts-list'] } : { layout: 'article', ids: ['post_test'] })
-    .mockResolvedValueOnce(repair ? { layout: mode === 'repair' ? 'article' : 'list', ids: ['post_test'] }
+    .mockResolvedValueOnce(!grouped ? { layout: mode === 'repair-changed' ? 'list' : 'article', ids: ['post_test'] }
       : { layout: 'notes-article', ids: ['post_test'] })
     .mockResolvedValueOnce(mode === 'stale-save' ? { changed: true } : { layout: 'notes-article', ids: ['post_test'] })
   fireEvent(guest, new Event('dom-ready'))

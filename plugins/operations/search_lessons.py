@@ -265,7 +265,7 @@ def _apply(store, db, body, lesson, window, key, origin, response):
         extra, changed = article_lessons.handle(store, db, lesson, body, window, response["session"], origin)
         response.update(extra)
         return changed, None
-    if action in ("gate", "finish"):
+    if action in ("gate", "finish", "drift"):
         search_schedule.recheck(store, db, body, lesson)
     if action in ("begin", "probe", "schedule_begin", "schedule_next"):
         response.update(_begin(store, db, body, lesson, window))

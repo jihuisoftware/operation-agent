@@ -1,26 +1,32 @@
 import { Button } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { requiresForm } from './search-form'
 import { demonstrateSearch, type LessonPage, recheckSearchSample, resultLayouts, type SearchRule, type SearchSections } from './search-lesson-reader'
 import type { Guest } from './types'
 import { useSearchPage } from './use-search-page'
 
 type Sample = Awaited<ReturnType<typeof demonstrateSearch>>
 
-// A probe holds the account until cancellation is acknowledged. Don't offer
-// the manual follow-up on a page that replaced it while the reply was in flight.
-export async function releaseBeforeChoice<T>(guest: Guest, release: () => Promise<T>) {
+// An observation may return a candidate or throw a category choice. Both
+// belong only to the visit that requested them, including same-URL reloads.
+export async function releaseBeforeChoice<T>(guest: Guest, release: (check: () => void) => Promise<T>) {
   let changed = false
 
   const invalidate = () => { changed = true }
   guest.addEventListener('did-start-navigation', invalidate)
   guest.addEventListener('did-navigate-in-page', invalidate)
 
-  try {
-    const result = await release()
-
+  const check = () => {
     if (changed || guest.isLoadingMainFrame?.()) { throw new Error('结果页已切换，请重新识别') }
+  }
+
+  try {
+    const result = await release(check).catch(error => {
+      check()
+      throw error
+    })
+
+    check()
 
     return result
   } finally {
@@ -29,11 +35,11 @@ export async function releaseBeforeChoice<T>(guest: Guest, release: () => Promis
   }
 }
 
-export function useSearchSample(guest: Guest, repairing = false) {
+export function useSearchSample(guest: Guest) {
   const [sample, updateSample] = useState<Sample>()
   const [offer, setOffer] = useState<SearchSections>()
   const pending = useRef<SearchSections | Sample | undefined>(undefined)
-  const current = offer ?? (sample && (repairing || requiresForm(sample.rule.path)) ? sample : undefined)
+  const current = offer ?? sample
 
   const discard = useCallback(() => {
     pending.current = undefined
@@ -58,7 +64,8 @@ export function useSearchSample(guest: Guest, repairing = false) {
   }, [discard, offer])
 
   function setSample(result: Sample) {
-    pending.current = repairing || requiresForm(result.rule.path) ? result : undefined
+    pending.current = result
+    setOffer(undefined)
     updateSample(result)
   }
 
@@ -78,24 +85,24 @@ export function useSearchSample(guest: Guest, repairing = false) {
 
   async function inspect(reader: LessonPage, layout: SearchRule['layout']) {
     const held = check()
+    const page = { ...reader, assertCurrent: () => { reader.assertCurrent(); check() } }
 
     try {
-      const result = 'choices' in held ? await demonstrateSearch(reader, { offer: held, layout })
-        : await recheckSearchSample(reader, held.rule)
-
-      reader.assertCurrent()
-      check()
-
-      if (sample && sample.count !== result.count) { throw new Error('结果数量已变化，请重新识别') }
-
-      if (!sample) { updateSample(result) }
+      if (sample) {
+        await recheckSearchSample(page, sample.rule, offer)
+        page.assertCurrent()
+      } else if ('choices' in held) {
+        const result = await demonstrateSearch(page, { offer: held, layout })
+        page.assertCurrent()
+        updateSample(result)
+      }
     } catch (error) {
       if (pending.current === held) { discard() }
       throw error
     }
   }
 
-  return { sample, setSample, offer, discard, request, inspect, needsRecheck: Boolean(current) }
+  return { sample, setSample, offer, discard, request, inspect }
 }
 
 interface SectionProps {

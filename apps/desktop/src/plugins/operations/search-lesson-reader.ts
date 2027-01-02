@@ -420,6 +420,27 @@ function sectionOffer(entry: SearchEntry, choices: unknown) {
   return new SearchSections(entry, choices)
 }
 
+// Only the rule and count are sent with a suggestion. The temporary check
+// stays with this exact in-memory rule, never a saved or deserialized one.
+const demonstrations = new WeakMap<SearchRule | SearchSections, { guest: Guest; address: string; digest?: string }>()
+
+async function sampleDigest(value: string | string[]) {
+  const input = new TextEncoder().encode(JSON.stringify(value))
+  const bytes = await crypto.subtle.digest('SHA-256', input)
+
+  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+async function requireSamePage(page: LessonPage, url: URL, sample: SearchRule | SearchSections) {
+  const prior = demonstrations.get(sample)
+
+  if (prior?.guest !== page.guest || prior.address !== await sampleDigest(url.href) || locationOf(page).href !== url.href) {
+    throw new SearchInterrupted('搜索词或页面已变化，请重新识别当前页')
+  }
+
+  return prior
+}
+
 export async function demonstrateSearch(page: LessonPage, selection?: SectionSelection) {
   const current = locationOf(page)
   const entry = { path: current.pathname, parameter: [...current.searchParams.keys()][0] }
@@ -430,9 +451,16 @@ export async function demonstrateSearch(page: LessonPage, selection?: SectionSel
     throw new SearchInterrupted('分类选择已失效，请重新识别当前页')
   }
 
+  if (offer) {await requireSamePage(page, current, offer)}
   const { result } = await observe(page, true, entry, selection?.layout, offer?.choices)
 
-  if (!selection && result.choices) { throw sectionOffer(entry, result.choices) }
+  if (!selection && result.choices) {
+    const options = sectionOffer(entry, result.choices)
+    demonstrations.set(options, { guest: page.guest, address: await sampleDigest(current.href) })
+
+    if (locationOf(page).href !== current.href) {throw new SearchDrift('target')}
+    throw options
+  }
 
   if (!selection && /^(articles|posts|notes)-/.test(result.layout)) {
     throw new SearchInterrupted('请先选择分类')
@@ -446,7 +474,13 @@ export async function demonstrateSearch(page: LessonPage, selection?: SectionSel
   const rule: SearchRule = { ...entry, layout: result.layout }
   validateRule(rule)
 
-  return { rule, count: resultIds(result).length }
+  const ids = resultIds(result)
+  const [address, digest] = await Promise.all([sampleDigest(current.href), sampleDigest([rule.layout, ...ids])])
+
+  if (locationOf(page).href !== current.href) {throw new SearchDrift('target')}
+  demonstrations.set(rule, { guest: page.guest, address, digest })
+
+  return { rule, count: ids.length }
 }
 
 function resultTarget(page: LessonPage, rule: SearchEntry, keyword: string) {
@@ -509,14 +543,31 @@ export async function checkReadingOrigin(page: LessonPage, rule: SearchRule) {
   if (result.safe !== true) {throw new SearchInterrupted('页面状态不明确，已停止')}
 }
 
-export async function recheckSearchSample(page: LessonPage, rule: SearchRule) {
+export async function recheckSearchSample(page: LessonPage, rule: SearchRule, offer?: SearchSections) {
   const url = locationOf(page)
   const keyword = url.searchParams.get(rule.parameter)
 
   if (!keyword || url.pathname !== rule.path) { throw new SearchDrift('target') }
-  const ids = await verifyResult(page, rule, keyword)
+  const original = await requireSamePage(page, url, rule)
 
-  return { rule, count: ids.length }
+  let digest: string | undefined
+  let count: number
+
+  if (offer) {
+    const sample = await demonstrateSearch(page, { offer, layout: rule.layout })
+    digest = demonstrations.get(sample.rule)?.digest
+    count = sample.count
+  } else {
+    const ids = await verifyResult(page, rule, keyword)
+    digest = await sampleDigest([rule.layout, ...ids])
+    count = ids.length
+  }
+
+  if (!digest || locationOf(page).href !== url.href || digest !== original.digest) {
+    throw new SearchInterrupted('搜索词或结果列表已变化，请重新识别当前页')
+  }
+
+  return { rule, count }
 }
 
 async function checkPhase<T>(page: AuthorizedPage, phase: SearchPhase, run: (valid: () => number) => Promise<T>) {

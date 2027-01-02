@@ -246,6 +246,16 @@ try {
     const { rule, count } = await choose(reader.demonstrateSearch(session))
     assert.deepEqual(rule, { path, layout, parameter })
     assert.equal(count, 1)
+    const visits = attempted.length
+    const example = page.locator('a[href="/post/example"]')
+    assert.equal(await example.count(), 1)
+    await example.evaluate(link => link.setAttribute('href', '/post/replacement'))
+    await assert.rejects(reader.recheckSearchSample(session, rule), /结果列表已变化/)
+    assert.equal((await service.api('status')).rule, null)
+    await page.locator('a[href="/post/replacement"]').evaluate(link => link.setAttribute('href', '/post/example'))
+    assert.deepEqual(await reader.recheckSearchSample(session, rule), { rule, count })
+    assert.equal(attempted.length, visits)
+    console.log(origin, 'same-count replacement rejected, no navigation or rule write')
     if (fixture.relative && !fixture.sections) {
       const before = { requests: attempted.length, lists }
       await page.evaluate(() => document.querySelector('form').insertAdjacentHTML('beforeend', '<input type="hidden" name="token">'))
